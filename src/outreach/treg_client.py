@@ -16,6 +16,14 @@ class OutOfBalance(Exception):
         super().__init__(f"treg refused the call for balance: {body}")
 
 
+class BadToken(Exception):
+    """treg doesn't accept our token (expired, rotated or revoked). No call can work until it's replaced."""
+
+    def __init__(self):
+        super().__init__("treg rejected your API key. Get a current one at https://treg.to, put it in .env as "
+                         "TREG_TOKEN, then restart the app")
+
+
 @dataclass
 class Result:
     tool_id: str
@@ -64,6 +72,8 @@ class TregClient:
             data = r.text
         if r.status_code == 402:
             raise OutOfBalance(data)
+        if _token_refused(r):  # otherwise every provider logs an "error" and the waterfall walks on for nothing
+            raise BadToken
         ok = 200 <= r.status_code < 300
         return Result(
             tool_id=tool_id,
@@ -82,6 +92,8 @@ class TregClient:
         fall back to /auth/me for their single org — the same lookup the treg CLI does."""
         h = {"X-Treg-Token": self.token}
         r = self.http.get(f"{self.base}/orgs", headers=h)
+        if _token_refused(r):
+            raise BadToken
         org_id = None
         if r.status_code == 200:
             rows = r.json() if isinstance(r.json(), list) else r.json().get("orgs", [])
@@ -94,6 +106,11 @@ class TregClient:
         b = self.http.get(f"{self.base}/orgs/{org_id}/balance", params={"limit": 1}, headers=h)
         b.raise_for_status()
         return b.json()["balance_micro"] / 1e6
+
+
+def _token_refused(r: httpx.Response) -> bool:
+    """treg's own 401 ({"detail": "invalid token"}), as opposed to one relayed from a provider."""
+    return r.status_code == 401 and '"invalid token"' in r.text
 
 
 def _ms(start: float) -> int:

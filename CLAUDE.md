@@ -34,11 +34,13 @@ uv run outreach balance
 - `pipeline.py` — campaign/import/find_people/enrich steps; each only processes rows not yet done (re-runs resume)
 - `scoring.py`, `drafting.py` (+ `templates/`), `report.py`, `db.py`, `cli.py`
 - `api.py` — FastAPI JSON API for the UI; also serves the built UI from `web/dist`. `jobs.py` — background search worker (one at a time; pause/resume; estimates)
-- `web/` — React + TypeScript + Vite UI (`src/api.ts` is its only door to the API; `public/cities.txt` feeds city autocomplete)
+- `web/` — React + TypeScript + Vite UI on Kumo (`@cloudflare/kumo`, standalone CSS, no Tailwind; brand color and type sizes are overridden at the top of `src/styles.css`) (`src/api.ts` is its only door to the API; `public/cities.txt` feeds city autocomplete)
 
 ## treg facts (verified with real calls, 2026-10-07)
 - Auth: header `X-Treg-Token`; this token bakes in team `prysma` (no `X-Treg-Org` needed).
 - Response headers: `X-Treg-Cost-Micro` (actual charge — matched `treg balance` exactly), `X-Treg-Call-Id`, `X-Treg-Error` (treg's own refusals only), `X-Treg-Served-By` (routed endpoints).
+- 401 `{"detail": "invalid token"}` = our key was rejected (`BadToken`): stop, show it, get a new key from treg.to. (Seen 2026-12-29.)
+- **Free calls (treg.to/free, read 2026-12-29; not wired in yet):** only endpoint ids ending in `:free` are free, e.g. `treg.people.email.find:free`, `treg.people.email.verify:free`, `treg.people.search:free`, `treg.google.serp.maps:free`. Limits: 350/day and 50/hour per team; people endpoints 30/day each. A free call stops at its limit, never bills. The ids in `providers.py` are the paid ones.
 - 402 = out of balance -> stop the run. 503 `provider_capacity_unavailable` -> next provider. A 4xx is usually our params.
 - Providers in use (prices per hit; misses free unless noted):
   - maps: `anyapi.google.serp.maps` POST `{query, location, limit<=20}` $0.00175/call. Don't send `placeMinimumStars`/`website` filters (pricier source).

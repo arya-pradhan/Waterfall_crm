@@ -15,7 +15,7 @@ from typing import Any
 
 from . import db, pipeline, providers
 from .budget import Budget, BudgetExceeded
-from .treg_client import OutOfBalance, TregClient
+from .treg_client import BadToken, OutOfBalance, TregClient
 
 client_factory = TregClient  # tests swap in a fake
 db_path: str | None = None  # None -> OUTREACH_DB / data/outreach.db
@@ -28,10 +28,11 @@ _worker_lock = threading.Lock()
 # ---------------------------------------------------------------- lifecycle
 
 
-def create(conn: sqlite3.Connection, query: str, locations: list[str], per_location: int, max_spend_usd: float) -> int:
+def create(conn: sqlite3.Connection, query: str, locations: list[str], per_location: int, max_spend_usd: float,
+           name: str | None = None) -> int:
     cur = conn.execute(
-        "INSERT INTO jobs (query, locations, per_location, max_spend_micro) VALUES (?, ?, ?, ?)",
-        (query, json.dumps(locations), per_location, int(round(max_spend_usd * 1e6))),
+        "INSERT INTO jobs (query, locations, per_location, max_spend_micro, name) VALUES (?, ?, ?, ?, ?)",
+        (query, json.dumps(locations), per_location, int(round(max_spend_usd * 1e6)), name),
     )
     conn.commit()
     return cur.lastrowid
@@ -96,7 +97,7 @@ def run(job_id: int) -> None:
             client = client_factory()
             campaign_id = job["campaign_id"]
             if campaign_id is None:
-                campaign_id = db.create_campaign(conn, "maps", job["query"], json.loads(job["locations"]))
+                campaign_id = db.create_campaign(conn, "maps", job["query"], json.loads(job["locations"]), job["name"])
                 _set(conn, job_id, campaign_id=campaign_id)
             everything = 1_000_000  # the group is the limit; budget is the brake
 
@@ -114,8 +115,10 @@ def run(job_id: int) -> None:
                 _set(conn, job_id, status="paused", message=f"{leftover} lookups hit provider errors — resume to retry")
             else:
                 _set(conn, job_id, status="done", stage="done", message="finished")
-        except BudgetExceeded as e:
-            _set(conn, job_id, status="paused", message=f"paused: {e}")
+        except BudgetExceeded:
+            _set(conn, job_id, status="paused", message="spending cap reached — raise it to continue")
+        except BadToken as e:
+            _set(conn, job_id, status="paused", message=str(e))
         except OutOfBalance as e:
             body = e.body if isinstance(e.body, dict) else {}
             _set(conn, job_id, status="paused", message=f"treg balance too low — top up ({body.get('topup_url', 'treg.to')})")
@@ -150,6 +153,9 @@ def get(conn: sqlite3.Connection, job_id: int) -> dict | None:
         return None
     job = dict(row)
     job["locations"] = json.loads(job["locations"])
+    if job["campaign_id"]:  # the group may have been renamed since the search started
+        job["name"] = conn.execute("SELECT name FROM campaigns WHERE id = ?", (job["campaign_id"],)).fetchone()[0]
+    job["name"] = db.group_name(job["name"], job["query"], job["locations"])
     job["spent_usd"] = job.pop("spent_micro") / 1e6
     job["max_spend_usd"] = job.pop("max_spend_micro") / 1e6
     job["progress"] = progress(conn, job["campaign_id"]) if job["campaign_id"] else None
@@ -166,7 +172,10 @@ def progress(conn: sqlite3.Connection, campaign_id: int) -> dict:
         (campaign_id,)).fetchone()
     p = conn.execute("""
         SELECT COUNT(*) AS contacts, SUM(p.enriched_at IS NOT NULL) AS enriched,
-               SUM(p.email IS NOT NULL) AS emails, SUM(p.email_verified = 1) AS verified
+               SUM(p.email IS NOT NULL) AS emails, SUM(p.email_verified = 1) AS verified,
+               COUNT(DISTINCT p.company_id) AS biz_contact,  -- businesses, not people: the home chart's one unit
+               COUNT(DISTINCT CASE WHEN p.email IS NOT NULL THEN p.company_id END) AS biz_email,
+               COUNT(DISTINCT CASE WHEN p.email_verified = 1 THEN p.company_id END) AS biz_verified
         FROM people p JOIN campaign_companies cc ON cc.company_id = p.company_id WHERE cc.campaign_id = ?""",
         (campaign_id,)).fetchone()
     return {k: (v or 0) for k, v in {**dict(r), **dict(p)}.items()}

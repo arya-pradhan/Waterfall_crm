@@ -13,6 +13,7 @@ CREATE TABLE IF NOT EXISTS campaigns (
   kind TEXT NOT NULL CHECK (kind IN ('maps', 'list')),
   query TEXT,
   locations TEXT,
+  name TEXT,
   created_at TEXT DEFAULT CURRENT_TIMESTAMP
 );
 CREATE TABLE IF NOT EXISTS companies (
@@ -129,6 +130,7 @@ CREATE TABLE IF NOT EXISTS jobs (
   campaign_id INTEGER REFERENCES campaigns(id),
   query TEXT NOT NULL,
   locations TEXT NOT NULL,
+  name TEXT,
   per_location INTEGER NOT NULL,
   max_spend_micro INTEGER NOT NULL,
   spent_micro INTEGER NOT NULL DEFAULT 0,
@@ -174,6 +176,9 @@ def _migrate(conn: sqlite3.Connection) -> None:
         conn.execute("""UPDATE enrichment_attempts SET mode = 'benchmark' WHERE run_id IN (
             SELECT run_id FROM enrichment_attempts WHERE capability = 'email_find'
             GROUP BY run_id, entity_id HAVING SUM(hit) > 1)""")
+    for table in ("campaigns", "jobs"):  # user-chosen group names; NULL = use the default (group_name)
+        if "name" not in {r["name"] for r in conn.execute(f"PRAGMA table_info({table})")}:
+            conn.execute(f"ALTER TABLE {table} ADD COLUMN name TEXT")
     # Group membership used to live only in companies.campaign_id (first group to find a company).
     conn.execute("""INSERT OR IGNORE INTO campaign_companies (campaign_id, company_id)
                     SELECT campaign_id, id FROM companies WHERE campaign_id IS NOT NULL""")
@@ -210,10 +215,20 @@ def log_attempt(conn: sqlite3.Connection, **row: Any) -> int:
     return cur.lastrowid
 
 
-def create_campaign(conn: sqlite3.Connection, kind: str, query: str | None, locations: list[str] | None) -> int:
+def group_name(name: str | None, query: str | None, locations: list[str]) -> str:
+    """What the user called the group, else "HVAC contractor in Austin, TX (+2 more)"."""
+    if name:
+        return name
+    where = f" in {locations[0].removesuffix(', USA')}" if locations else ""
+    more = f" (+{len(locations) - 1} more)" if len(locations) > 1 else ""
+    return f"{query or 'Untitled group'}{where}{more}"
+
+
+def create_campaign(conn: sqlite3.Connection, kind: str, query: str | None, locations: list[str] | None,
+                    name: str | None = None) -> int:
     cur = conn.execute(
-        "INSERT INTO campaigns (kind, query, locations) VALUES (?, ?, ?)",
-        (kind, query, json.dumps(locations) if locations else None),
+        "INSERT INTO campaigns (kind, query, locations, name) VALUES (?, ?, ?, ?)",
+        (kind, query, json.dumps(locations) if locations else None, name),
     )
     conn.commit()
     return cur.lastrowid

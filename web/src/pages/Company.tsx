@@ -1,7 +1,10 @@
 import { useState, type FormEvent } from "react";
-import { useParams } from "react-router-dom";
-import { api, type Person } from "../api";
-import { EmailBadge, Flags, StageSelect } from "../components/bits";
+import { Link, useParams } from "react-router-dom";
+import { Button } from "@cloudflare/kumo/components/button";
+import { Input, InputArea } from "@cloudflare/kumo/components/input";
+import { LayerCard } from "@cloudflare/kumo/components/layer-card";
+import { api, type Person, type Stage } from "../api";
+import { EmailBadge, Flags, Score, STAGE_TEXT, StageSelect } from "../components/bits";
 import { useApi } from "../hooks";
 
 export function CompanyPage() {
@@ -23,39 +26,40 @@ export function CompanyPage() {
 
   return (
     <>
-      <header className="profile-head">
-        <h2 style={{ fontSize: "1.6rem" }}>{c.name}</h2>
+      <header className="stack tight">
+        {c.groups[0] && <p><Link className="link" to={`/outreach?group=${c.groups[0].id}`}>Back to {c.groups[0].name}</Link></p>}
+        <h2 className="company-name">{c.name}</h2>
         <div className="facts">
           {c.category && <span>{c.category}</span>}
           {c.rating != null && <span>{c.rating}★ from {c.review_count} reviews</span>}
-          {c.phone && <a href={`tel:${c.phone}`}>{c.phone}</a>}
+          {c.phone && <a className="link" href={`tel:${c.phone}`}>{c.phone}</a>}
           {c.address && <span>{c.address}</span>}
         </div>
         <div className="row">
-          {c.website && <a className="button quiet" href={c.website} target="_blank" rel="noreferrer">Open website</a>}
-          {c.maps_url && <a className="button quiet" href={c.maps_url} target="_blank" rel="noreferrer">Open in Google Maps</a>}
+          {c.website && <a href={c.website} target="_blank" rel="noreferrer" className="link">Open website</a>}
+          {c.maps_url && <a href={c.maps_url} target="_blank" rel="noreferrer" className="link">Open in Google Maps</a>}
         </div>
       </header>
 
       <div className="profile-grid">
-        <section aria-labelledby="contacts">
-          <h2 id="contacts" style={{ marginBottom: 8 }}>Contacts</h2>
+        <section className="stack" aria-labelledby="contacts">
+          <h2 id="contacts">Contacts</h2>
           {c.people.length ? (
             c.people.map((p) => <Contact key={p.id} person={p} onChange={company.refresh} />)
           ) : (
-            <p className="empty">No decision-maker found for this business. Add what you learn in the notes.</p>
+            <p className="muted">No decision-maker found for this business. Add what you learn in the notes.</p>
           )}
         </section>
 
-        <section aria-labelledby="notes">
-          <h2 id="notes" style={{ marginBottom: 8 }}>Notes</h2>
-          <form className="form" onSubmit={addNote} style={{ gap: 8 }}>
-            <textarea rows={4} value={note} onChange={(e) => setNote(e.target.value)} placeholder="What did you learn from their website? Anything to mention when you reach out?" aria-label="New note" />
-            <div><button disabled={!note.trim()}>Add note</button></div>
+        <section className="stack" aria-labelledby="notes">
+          <h2 id="notes">Notes</h2>
+          <form className="stack tight" onSubmit={addNote}>
+            <InputArea rows={4} value={note} onChange={(e) => setNote(e.target.value)} placeholder="What did you learn from their website? Anything to mention when you reach out?" aria-label="New note" />
+            <div><Button type="submit" disabled={!note.trim()}>Add note</Button></div>
           </form>
           {c.notes.map((n) => (
             <div className="note" key={n.id}>
-              <div className="muted small">{new Date(n.created_at + "Z").toLocaleString()}</div>
+              <span className="sub">{new Date(n.created_at + "Z").toLocaleString()}</span>
               {n.note}
             </div>
           ))}
@@ -63,6 +67,13 @@ export function CompanyPage() {
       </div>
     </>
   );
+}
+
+/** "status:contacted" -> "Moved to Contacted", in the words the rest of the app uses. */
+function activityText(kind: string, note: string | null): string {
+  if (kind.startsWith("status:")) return `Moved to ${STAGE_TEXT[kind.slice(7) as Stage] ?? kind.slice(7)}`;
+  if (kind === "follow_up_date") return note ? `Follow-up set for ${note}` : "Follow-up cleared";
+  return note ? `${kind}: ${note}` : kind;
 }
 
 function Contact({ person: p, onChange }: { person: Person; onChange: () => void }) {
@@ -81,46 +92,46 @@ function Contact({ person: p, onChange }: { person: Person; onChange: () => void
   };
 
   return (
-    <article className="person">
-      <div className="row" style={{ justifyContent: "space-between", alignItems: "flex-start" }}>
+    <LayerCard className="card" render={<article />}>
+      <div className="row between top">
         <div>
           <h3>{p.name}</h3>
-          {p.title && <div className="title">{p.title}</div>}
-          <div style={{ marginTop: 4 }}>
-            {p.email ?? <span className="muted">No email found</span>}
-            <EmailBadge status={p.email_status} />
-            {p.linkedin_url && <> <a href={p.linkedin_url} target="_blank" rel="noreferrer" className="small">LinkedIn</a></>}
-          </div>
-          <Flags reason={p.score_reason} />
+          {p.title && <span className="sub">{p.title}</span>}
         </div>
-        <div className="score" title={p.score_reason ?? ""} style={{ fontSize: "1.5rem" }}>{p.score ?? "—"}</div>
+        <span className="muted">Fit score <Score score={p.score} reason={p.score_reason} /></span>
       </div>
-      <div className="row">
-        <label style={{ flexDirection: "row", alignItems: "center", gap: 8 }}>
-          Stage <StageSelect value={p.status} label={`Stage for ${p.name}`} onChange={(status) => update({ status })} />
-        </label>
-        <label style={{ flexDirection: "row", alignItems: "center", gap: 8 }}>
-          Follow up
-          <input type="date" value={p.follow_up_date ?? ""} onChange={(e) => update({ follow_up_date: e.target.value || null })} />
-        </label>
-        {p.email && <button className="quiet" onClick={showDraft}>{draft ? "Hide draft" : "Show draft"}</button>}
+      <div>
+        <span className="email">
+          {p.email ?? <span className="muted">No email found</span>}
+          <EmailBadge status={p.email_status} />
+          {p.linkedin_url && <a href={p.linkedin_url} target="_blank" rel="noreferrer" className="link">LinkedIn</a>}
+        </span>
+        <Flags reason={p.score_reason} />
+      </div>
+      <div className="row bottom">
+        <div className="field">
+          <span>Stage</span>
+          <StageSelect value={p.status} label={`Stage for ${p.name}`} onChange={(status) => update({ status })} />
+        </div>
+        <Input type="date" label="Follow up on" value={p.follow_up_date ?? ""} onChange={(e) => update({ follow_up_date: e.target.value || null })} />
+        {p.email && <Button onClick={showDraft}>{draft ? "Hide draft" : "Show draft email"}</Button>}
       </div>
       {draft && (
-        <div className="form" style={{ gap: 8 }}>
+        <div className="stack tight">
           <pre className="draft">{draft}</pre>
           <div className="row">
-            <button onClick={copy}>{copied ? "Copied" : "Copy draft"}</button>
-            <span className="muted small">Send it from your own email, then set the stage to contacted.</span>
+            <Button variant="primary" onClick={copy}>{copied ? "Copied" : "Copy draft"}</Button>
+            <span className="muted">Send it from your own email, then set the stage to Contacted.</span>
           </div>
         </div>
       )}
       {!!p.activity?.length && (
         <ul className="activity">
           {p.activity.slice(0, 5).map((a, i) => (
-            <li key={i}>{new Date(a.created_at + "Z").toLocaleDateString()}: {a.kind.replace(":", " to ")}{a.note ? ` ${a.note}` : ""}</li>
+            <li key={i}>{new Date(a.created_at + "Z").toLocaleDateString()}: {activityText(a.kind, a.note)}</li>
           ))}
         </ul>
       )}
-    </article>
+    </LayerCard>
   );
 }

@@ -1,144 +1,124 @@
-import { Link } from "react-router-dom";
-import { api, type Group, type Job } from "../api";
-import { Waterfall } from "../components/Waterfall";
-import { When } from "../components/bits";
+import { Link, useNavigate, useSearchParams } from "react-router-dom";
+import { Button } from "@cloudflare/kumo/components/button";
+import { Empty } from "@cloudflare/kumo/components/empty";
+import { LayerCard } from "@cloudflare/kumo/components/layer-card";
+import { Table } from "@cloudflare/kumo/components/table";
+import { api } from "../api";
+import { Funnel } from "../components/Funnel";
+import { GroupPicker, JobBadge, RenameGroup, ResumeSearch, STAGE_TEXT, When } from "../components/bits";
 import { useApi, usd } from "../hooks";
 
-/** The search to feature: one that's running or waiting, else the most recent. */
-function featured(jobs: Job[]): Job | undefined {
-  return jobs.find((j) => j.status === "running" || j.status === "queued") ?? jobs.find((j) => j.status === "paused") ?? jobs[0];
-}
-
 export function Home() {
+  const navigate = useNavigate();
+  const [params, setParams] = useSearchParams();
   const jobs = useApi(api.jobs, [], 3000);
-  const groups = useApi(api.groups, [], 10_000);
+  const groups = useApi(api.groups, [], 3000);
   const upcoming = useApi(api.upcoming, [], 30_000);
-  const job = jobs.data ? featured(jobs.data) : undefined;
-  // Groups made from the CLI have no job; show the newest one so the page is never blank.
-  const group = !job && groups.data?.length ? groups.data[0] : undefined;
+
+  if (groups.error) return <p className="error">{groups.error}</p>;
+  if (!groups.data) return <p className="muted">Loading your groups…</p>;
+
+  // Show the group you picked; otherwise the one being searched now, otherwise the newest.
+  const live = jobs.data?.find((j) => j.status === "running") ?? jobs.data?.find((j) => j.status === "paused");
+  const find = (id?: number | null) => groups.data!.find((g) => g.id === id);
+  const group = find(Number(params.get("group"))) ?? find(live?.campaign_id) ?? groups.data[0];
+  const job = jobs.data?.find((j) => j.id === group?.job_id);
+  const queued = jobs.data?.filter((j) => j.status === "queued").length ?? 0;
+  const refresh = () => { groups.refresh(); jobs.refresh(); };
+
+  if (!group) {
+    return (
+      <Empty title="No searches yet" description="Pick a business type and a city. You'll see the cost before anything runs."
+        contents={<Button variant="primary" onClick={() => navigate("/search")}>Start a search</Button>} />
+    );
+  }
 
   return (
     <>
-      <section className="fall-panel" aria-labelledby="current">
-        {job ? <CurrentSearch job={job} onResume={jobs.refresh} /> : group ? <LatestGroup group={group} /> : <FirstRun />}
-      </section>
+      <LayerCard className="card" render={<section aria-labelledby="results" />}>
+        <div className="card-head">
+          <div>
+            <h2 id="results">Group results</h2>
+            <p className="muted">
+              {job && job.status !== "done"
+                ? `${usd(job.spent_usd)} spent of a ${usd(job.max_spend_usd)} cap`
+                : `${group.progress.biz_verified} of ${group.companies} businesses have a verified email`}
+            </p>
+          </div>
+          <div className="row">
+            <GroupPicker groups={groups.data} value={group.id} onChange={(id) => setParams({ group: String(id) }, { replace: true })} />
+            <RenameGroup key={group.id} group={group} onRenamed={refresh} />
+            <Button variant="primary" onClick={() => navigate(`/outreach?group=${group.id}`)}>See contacts</Button>
+          </div>
+        </div>
+        {job && job.status !== "done" && (
+          <div className="job-note">
+            <JobBadge status={job.status} />
+            <span>{job.message}</span>
+            {(job.status === "paused" || job.status === "failed") && <ResumeSearch key={job.id} job={job} onResumed={refresh} />}
+          </div>
+        )}
+        <Funnel group={group} job={job} />
+        {queued > 0 && <p className="muted">{queued} more {queued === 1 ? "search is" : "searches are"} waiting to start.</p>}
+      </LayerCard>
 
       <div className="split">
         <section aria-labelledby="up-next">
           <div className="section-head">
             <h2 id="up-next">Up next</h2>
-            <Link to="/crm" className="small">Open CRM</Link>
+            <Link to="/crm" className="link">Open CRM</Link>
           </div>
           {upcoming.data?.length ? (
             <ul className="list">
               {upcoming.data.map((p) => (
                 <li key={p.id}>
                   <span>
-                    <Link to={`/companies/${p.company_id}`}>{p.name}</Link>
-                    <span className="muted small"> at {p.company}, {p.status}</span>
+                    <Link className="link strong" to={`/companies/${p.company_id}`}>{p.name}</Link>
+                    <span className="sub">{p.company}, {STAGE_TEXT[p.status].toLowerCase()}</span>
                   </span>
                   <When date={p.follow_up_date!} days={p.days_until} />
                 </li>
               ))}
             </ul>
           ) : (
-            <p className="empty">No follow-ups scheduled. Set a follow-up date on a contact and it shows up here.</p>
+            <p className="muted">No follow-ups scheduled. Open a contact in Outreach and set a follow-up date to see it here.</p>
           )}
         </section>
 
         <section aria-labelledby="groups">
           <div className="section-head">
-            <h2 id="groups">Groups</h2>
-            <Link to="/search" className="small">New search</Link>
+            <h2 id="groups">Your groups</h2>
+            <Link to="/search" className="link">New search</Link>
           </div>
-          {groups.data?.length ? (
-            <div className="table-wrap">
-              <table>
-                <thead>
-                  <tr><th>Search</th><th className="num">Businesses</th><th className="num">Contacts</th><th className="num">Emails</th></tr>
-                </thead>
-                <tbody>
-                  {groups.data.map((g) => (
-                    <tr key={g.id}>
-                      <td>
-                        <Link to={`/outreach?group=${g.id}`}>{g.query}</Link>
-                        <div className="title">{g.locations.join("; ")}</div>
-                      </td>
-                      <td className="num">{g.companies}</td>
-                      <td className="num">{g.contacts}</td>
-                      <td className="num">{g.emails}</td>
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
-            </div>
-          ) : (
-            <p className="empty">Searches you run are saved here as groups.</p>
-          )}
+          <LayerCard className="table-card">
+            <Table>
+              <Table.Header>
+                <Table.Row>
+                  <Table.Head>Name</Table.Head>
+                  <Table.Head className="num">Businesses</Table.Head>
+                  <Table.Head className="num">Contacts</Table.Head>
+                  <Table.Head className="num">Emails</Table.Head>
+                  <Table.Head><span className="sr-only">Rename</span></Table.Head>
+                </Table.Row>
+              </Table.Header>
+              <Table.Body>
+                {groups.data.map((g) => (
+                  <Table.Row key={g.id}>
+                    <Table.Cell>
+                      <Link className="link strong" to={`/outreach?group=${g.id}`}>{g.name}</Link>
+                      <span className="sub">{[g.query, g.locations.join("; ")].filter(Boolean).join(", ")}</span>
+                    </Table.Cell>
+                    <Table.Cell className="num">{g.companies}</Table.Cell>
+                    <Table.Cell className="num">{g.contacts}</Table.Cell>
+                    <Table.Cell className="num">{g.emails}</Table.Cell>
+                    <Table.Cell className="num"><RenameGroup compact group={g} onRenamed={refresh} /></Table.Cell>
+                  </Table.Row>
+                ))}
+              </Table.Body>
+            </Table>
+          </LayerCard>
         </section>
       </div>
     </>
-  );
-}
-
-const STATUS_TEXT: Record<Job["status"], string> = {
-  queued: "Waiting to start",
-  running: "Running",
-  paused: "Paused",
-  done: "Finished",
-  failed: "Stopped with an error",
-};
-
-function CurrentSearch({ job, onResume }: { job: Job; onResume: () => void }) {
-  const resume = async () => {
-    const cap = window.prompt("Spending cap for the rest of this search (USD)", String(Math.max(job.max_spend_usd * 1.5, job.spent_usd + 0.25).toFixed(2)));
-    if (cap === null) return;
-    await api.resumeJob(job.id, Number(cap));
-    onResume();
-  };
-  return (
-    <>
-      <div className="fall-head">
-        <div>
-          <h2 id="current">{job.query} in {job.locations.join("; ")}</h2>
-          <p className="muted">
-            {STATUS_TEXT[job.status]}{job.message && job.status !== "done" ? `: ${job.message}` : ""}
-          </p>
-        </div>
-        <div className="row">
-          <span className="muted small">{usd(job.spent_usd)} of {usd(job.max_spend_usd)} cap</span>
-          {(job.status === "paused" || job.status === "failed") && <button onClick={resume}>Resume search</button>}
-          {job.campaign_id && job.status === "done" && <Link className="button quiet" to={`/outreach?group=${job.campaign_id}`}>Open in Outreach</Link>}
-        </div>
-      </div>
-      <Waterfall progress={job.progress} stage={job.stage} running={job.status === "running"} />
-    </>
-  );
-}
-
-function LatestGroup({ group }: { group: Group }) {
-  return (
-    <>
-      <div className="fall-head">
-        <div>
-          <h2 id="current">{group.query} in {group.locations.join("; ")}</h2>
-          <p className="muted">Latest group</p>
-        </div>
-        <Link className="button quiet" to={`/outreach?group=${group.id}`}>Open in Outreach</Link>
-      </div>
-      <Waterfall progress={group.progress} stage="done" running={false} />
-    </>
-  );
-}
-
-function FirstRun() {
-  return (
-    <div className="fall-head">
-      <div>
-        <h2 id="current">No searches yet</h2>
-        <p className="muted">Pick a business type and a city. You'll see the cost before anything runs.</p>
-      </div>
-      <Link className="button" to="/search">Start a search</Link>
-    </div>
   );
 }

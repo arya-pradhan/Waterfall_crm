@@ -1,7 +1,10 @@
 import { useState } from "react";
 import { Link, useSearchParams } from "react-router-dom";
+import { Checkbox } from "@cloudflare/kumo/components/checkbox";
+import { LayerCard } from "@cloudflare/kumo/components/layer-card";
+import { Table } from "@cloudflare/kumo/components/table";
 import { api, type ContactRow, type Stage } from "../api";
-import { EmailBadge, Flags, StageSelect } from "../components/bits";
+import { EmailBadge, Flags, GroupPicker, RenameGroup, Score, StageSelect } from "../components/bits";
 import { useApi } from "../hooks";
 
 export function Outreach() {
@@ -16,67 +19,60 @@ export function Outreach() {
     rows.setData((rows.data ?? []).map((r) => (r.person_id === row.person_id ? { ...r, status } : r)));
   };
 
-  if (groups.data && !groups.data.length) {
-    return <p className="empty">No groups yet. <Link to="/search">Run a search</Link> and its businesses show up here.</p>;
+  if (groups.error) return <p className="error">{groups.error}</p>;
+  if (!groups.data) return <p className="muted">Loading your groups…</p>;
+  const group = groups.data.find((g) => g.id === groupId);
+  if (!group) {
+    return <p className="muted">{groups.data.length ? "That group doesn't exist." : "No groups yet."} <Link className="link" to="/search">Run a search</Link> and its businesses show up here.</p>;
   }
   const shown = (rows.data ?? []).filter((r) => !withEmail || r.email);
-  const group = groups.data?.find((g) => g.id === groupId);
 
   return (
-    <section aria-label="Outreach table">
-      <div className="row" style={{ marginBottom: 16, justifyContent: "space-between" }}>
-        <label style={{ flexDirection: "row", alignItems: "center", gap: 10 }}>
-          Group
-          <select value={groupId ?? ""} onChange={(e) => setParams({ group: e.target.value })}>
-            {groups.data?.map((g) => (
-              <option key={g.id} value={g.id}>{g.query} in {g.locations.join("; ")}</option>
-            ))}
-          </select>
-        </label>
-        <label style={{ flexDirection: "row", alignItems: "center", gap: 8, fontWeight: 400 }}>
-          <input type="checkbox" checked={withEmail} onChange={(e) => setWithEmail(e.target.checked)} />
-          Only contacts with an email
-        </label>
+    <section className="stack" aria-label="Contacts in this group">
+      <div className="row between">
+        <div className="row">
+          <GroupPicker groups={groups.data} value={group.id} onChange={(id) => setParams({ group: String(id) })} />
+          <RenameGroup key={group.id} group={group} onRenamed={groups.refresh} />
+        </div>
+        <Checkbox label="Only contacts with an email" checked={withEmail} onCheckedChange={(c) => setWithEmail(c === true)} />
       </div>
-      {group && <p className="muted small" style={{ marginBottom: 12 }}>{group.companies} businesses, {group.contacts} contacts, {group.emails} emails. Best fit first; hover a score for the reasons.</p>}
+      <p className="muted">{group.companies} businesses, {group.contacts} contacts, {group.emails} emails. Open a business to draft an email or add notes. Point at a score to see the reasons.</p>
       {rows.error && <p className="error">{rows.error}</p>}
-      <div className="table-wrap">
-        <table>
-          <thead>
-            <tr>
-              <th>Business</th>
-              <th>Contact</th>
-              <th>Email</th>
-              <th className="num">Score</th>
-              <th>Stage</th>
-            </tr>
-          </thead>
-          <tbody>
+      <LayerCard className="table-card">
+        <Table>
+          <Table.Header>
+            <Table.Row>
+              <Table.Head>Business</Table.Head>
+              <Table.Head>Contact</Table.Head>
+              <Table.Head>Email</Table.Head>
+              <Table.Head className="num">Score</Table.Head>
+              <Table.Head>Stage</Table.Head>
+            </Table.Row>
+          </Table.Header>
+          <Table.Body>
             {shown.map((r) => (
-              <tr key={`${r.company_id}-${r.person_id ?? "none"}`} className={r.person_id ? undefined : "no-contact"}>
-                <td>
-                  <Link to={`/companies/${r.company_id}`}>{r.company}</Link>
-                  <div className="title">
-                    {r.rating != null && `${r.rating}★ (${r.review_count} reviews)`}
-                    {r.domain ? ` ${r.domain}` : " no website"}
-                  </div>
-                </td>
-                <td>
-                  {r.name ?? "No contact found"}
-                  {r.title && <div className="title">{r.title}</div>}
-                </td>
-                <td>
-                  {r.email ?? <span className="muted">—</span>}
-                  <EmailBadge status={r.email_status} />
+              <Table.Row key={`${r.company_id}-${r.person_id ?? "none"}`}>
+                <Table.Cell>
+                  <Link className="link strong" to={`/companies/${r.company_id}`}>{r.company}</Link>
+                  <span className="sub">
+                    {[r.rating != null && `${r.rating}★ (${r.review_count})`, r.domain ?? "no website"].filter(Boolean).join(", ")}
+                  </span>
+                </Table.Cell>
+                <Table.Cell>
+                  {r.name ?? <span className="muted">No contact found</span>}
+                  {r.title && <span className="sub">{r.title}</span>}
+                </Table.Cell>
+                <Table.Cell>
+                  <span className="email">{r.email ?? <span className="muted">—</span>}<EmailBadge status={r.email_status} /></span>
                   <Flags reason={r.score_reason} />
-                </td>
-                <td className="num score" title={r.score_reason ?? ""}>{r.score ?? "—"}</td>
-                <td>{r.person_id && r.status && <StageSelect value={r.status} label={`Stage for ${r.name}`} onChange={(s) => setStage(r, s)} />}</td>
-              </tr>
+                </Table.Cell>
+                <Table.Cell className="num"><Score score={r.score} reason={r.score_reason} /></Table.Cell>
+                <Table.Cell>{r.person_id && r.status && <StageSelect value={r.status} label={`Stage for ${r.name}`} onChange={(s) => setStage(r, s)} />}</Table.Cell>
+              </Table.Row>
             ))}
-          </tbody>
-        </table>
-      </div>
+          </Table.Body>
+        </Table>
+      </LayerCard>
     </section>
   );
 }

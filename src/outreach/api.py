@@ -12,17 +12,18 @@ import time
 from collections.abc import Iterator
 from contextlib import asynccontextmanager
 from pathlib import Path
-from typing import Literal
+from typing import Annotated, Literal
 
 from dotenv import load_dotenv
 from fastapi import Depends, FastAPI, HTTPException
 from fastapi.responses import FileResponse
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, StringConstraints
 
 from . import db, drafting, jobs
 
 load_dotenv()
 
+GroupName = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=80)]
 Status = Literal["new", "contacted", "replied", "meeting", "closed"]
 
 LATEST_SCORE = """(SELECT score FROM scores s WHERE s.entity_type = 'person' AND s.entity_id = p.id ORDER BY s.id DESC LIMIT 1)"""
@@ -65,6 +66,7 @@ class SearchIn(BaseModel):
     query: str = Field(min_length=2, examples=["HVAC contractor"])
     locations: list[str] = Field(min_length=1, examples=[["Austin, TX, USA"]])
     per_location: int = Field(20, ge=1, le=500)
+    name: GroupName | None = Field(None, description="What to call the group; default = query + place")
     max_spend: float | None = Field(None, gt=0, description="USD cap for this search; default = estimate + 20%")
 
 
@@ -104,7 +106,7 @@ def start_search(body: SearchIn, conn: sqlite3.Connection = Conn):
     if not os.environ.get("TREG_TOKEN"):
         raise HTTPException(400, "TREG_TOKEN is not set — add it to .env and restart")
     cap = body.max_spend or jobs.estimate(conn, body.locations, body.per_location)["suggested_cap_usd"]
-    job_id = jobs.create(conn, body.query.strip(), [l.strip() for l in body.locations if l.strip()], body.per_location, cap)
+    job_id = jobs.create(conn, body.query.strip(), [l.strip() for l in body.locations if l.strip()], body.per_location, cap, body.name)
     jobs.submit(job_id)
     return jobs.get(conn, job_id)
 
@@ -137,7 +139,7 @@ def resume_job(job_id: int, body: ResumeIn, conn: sqlite3.Connection = Conn):
 @app.get("/api/groups")
 def list_groups(conn: sqlite3.Connection = Conn):
     rows = conn.execute("""
-        SELECT k.id, k.kind, k.query, k.locations, k.created_at,
+        SELECT k.id, k.kind, k.name, k.query, k.locations, k.created_at,
                (SELECT COUNT(*) FROM campaign_companies cc WHERE cc.campaign_id = k.id) AS companies,
                (SELECT COUNT(*) FROM people p JOIN campaign_companies cc ON cc.company_id = p.company_id
                 WHERE cc.campaign_id = k.id) AS contacts,
@@ -150,9 +152,21 @@ def list_groups(conn: sqlite3.Connection = Conn):
     for r in rows:
         g = dict(r)
         g["locations"] = json.loads(g["locations"]) if g["locations"] else []
+        g["name"] = db.group_name(g["name"], g["query"], g["locations"])
         g["progress"] = jobs.progress(conn, g["id"])
         out.append(g)
     return out
+
+
+class GroupPatch(BaseModel):
+    name: GroupName
+
+
+@app.patch("/api/groups/{group_id}")
+def rename_group(group_id: int, body: GroupPatch, conn: sqlite3.Connection = Conn):
+    _one(conn, "SELECT id FROM campaigns WHERE id = ?", group_id)
+    db.update(conn, "campaigns", group_id, name=body.name)
+    return {"id": group_id, "name": body.name}
 
 
 @app.get("/api/groups/{group_id}/contacts")
@@ -195,8 +209,10 @@ def company_profile(company_id: int, conn: sqlite3.Connection = Conn):
             "SELECT kind, note, created_at FROM activity WHERE person_id = ? ORDER BY id DESC", (person["id"],))]
     company["notes"] = [dict(r) for r in conn.execute(
         "SELECT id, note, created_at FROM company_notes WHERE company_id = ? ORDER BY id DESC", (company_id,))]
-    company["groups"] = [dict(r) for r in conn.execute("""
-        SELECT k.id, k.query FROM campaigns k JOIN campaign_companies cc ON cc.campaign_id = k.id
+    company["groups"] = [
+        {"id": r["id"], "name": db.group_name(r["name"], r["query"], json.loads(r["locations"] or "[]"))}
+        for r in conn.execute("""
+        SELECT k.id, k.name, k.query, k.locations FROM campaigns k JOIN campaign_companies cc ON cc.campaign_id = k.id
         WHERE cc.company_id = ?""", (company_id,))]
     return company
 
