@@ -11,11 +11,16 @@ export type Progress = {
   enriched: number;
   emails: number;
   verified: number;
+  /** Businesses with at least one contact / email / verified email. */
+  biz_contact: number;
+  biz_email: number;
+  biz_verified: number;
 };
 
 export type Job = {
   id: number;
   campaign_id: number | null;
+  name: string;
   query: string;
   locations: string[];
   per_location: number;
@@ -42,6 +47,7 @@ export type Estimate = {
 export type Group = {
   id: number;
   kind: "maps" | "list";
+  name: string;
   query: string;
   locations: string[];
   created_at: string;
@@ -106,12 +112,12 @@ export type Company = {
   maps_url: string | null;
   people: Person[];
   notes: { id: number; note: string; created_at: string }[];
-  groups: { id: number; query: string }[];
+  groups: { id: number; name: string }[];
 };
 
 export type Balance = { balance_usd: number | null; error: string | null; low: boolean };
 
-export type SearchInput = { query: string; locations: string[]; per_location: number; max_spend?: number };
+export type SearchInput = { query: string; locations: string[]; per_location: number; max_spend?: number; name?: string };
 
 async function request<T>(method: string, path: string, body?: unknown): Promise<T> {
   const res = await fetch(`/api${path}`, {
@@ -133,6 +139,7 @@ export const api = {
   jobs: () => request<Job[]>("GET", "/jobs"),
   resumeJob: (id: number, max_spend?: number) => request<Job>("POST", `/jobs/${id}/resume`, { max_spend }),
   groups: () => request<Group[]>("GET", "/groups"),
+  renameGroup: (id: number, name: string) => request<{ id: number; name: string }>("PATCH", `/groups/${id}`, { name }),
   groupContacts: (id: number) => request<ContactRow[]>("GET", `/groups/${id}/contacts`),
   company: (id: number) => request<Company>("GET", `/companies/${id}`),
   addCompanyNote: (id: number, text: string) => request("POST", `/companies/${id}/notes`, { text }),

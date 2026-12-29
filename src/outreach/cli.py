@@ -12,7 +12,7 @@ from dotenv import load_dotenv
 
 from . import db, drafting, pipeline, report
 from .budget import Budget, BudgetExceeded
-from .treg_client import OutOfBalance, TregClient
+from .treg_client import BadToken, OutOfBalance, TregClient
 
 load_dotenv()
 app = typer.Typer(no_args_is_help=True, add_completion=False, help=__doc__)
@@ -27,6 +27,8 @@ def paid_run(max_spend: float):
         yield conn, TregClient(), budget
     except BudgetExceeded as e:
         typer.secho(f"stopped: {e}", fg="yellow")
+    except BadToken as e:
+        typer.secho(f"stopped: {e}", fg="red")
     except OutOfBalance as e:
         body = e.body if isinstance(e.body, dict) else {}
         typer.secho(f"stopped: treg balance too low (402). top up: {body.get('topup_url', 'treg.to dashboard')}", fg="red")

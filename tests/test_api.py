@@ -1,9 +1,13 @@
 """API + background jobs against a fake treg replaying the real samples. Jobs run synchronously here."""
 
+import sqlite3
+
+import httpx
 import pytest
 from fastapi.testclient import TestClient
 
 from outreach import api, db, jobs
+from outreach.treg_client import TregClient
 
 from .conftest import FakeClient
 from .test_pipeline import real
@@ -46,6 +50,8 @@ def test_search_to_crm(env):
     job = http.post("/api/searches", json={**SEARCH, "max_spend": 1.0}).json()
     assert job["status"] == "done", job["message"]
     assert job["progress"]["companies"] == 20
+    p = job["progress"]
+    assert p["companies"] >= p["with_domain"] >= p["biz_contact"] >= p["biz_email"] >= p["biz_verified"] > 0
     assert job["progress"]["emails"] > 0 and job["spent_usd"] > 0
 
     groups = http.get("/api/groups").json()
@@ -72,7 +78,7 @@ def test_search_to_crm(env):
 def test_budget_pause_then_resume_without_repaying(env):
     http, fake = env
     job = http.post("/api/searches", json={**SEARCH, "max_spend": 0.001}).json()  # maps fits, emails don't
-    assert job["status"] == "paused" and "max-spend" in job["message"]
+    assert job["status"] == "paused" and "spending cap" in job["message"]
     assert job["progress"]["companies"] == 20
 
     job = http.post(f"/api/jobs/{job['id']}/resume", json={"max_spend": 1.0}).json()
@@ -128,3 +134,38 @@ def test_serves_built_ui(env, tmp_path, monkeypatch):
         assert "nope" not in http.get(sneaky).text  # can't climb out of web/dist
     assert http.get("/api/nope").status_code == 404  # unknown API paths stay 404
     assert http.get("/api/health").json()["treg_configured"]
+
+
+def test_group_names(env):
+    http, _ = env
+    named = http.post("/api/searches", json={**SEARCH, "max_spend": 1.0, "name": "  Austin HVAC, Q1 "}).json()
+    plain = http.post("/api/searches", json={**SEARCH, "max_spend": 1.0}).json()
+    assert named["name"] == "Austin HVAC, Q1"
+    assert plain["name"] == "HVAC contractor in Austin, TX"  # default when left blank
+
+    gid = plain["campaign_id"]
+    assert http.patch(f"/api/groups/{gid}", json={"name": "Second pass"}).status_code == 200
+    assert {g["name"] for g in http.get("/api/groups").json()} == {"Austin HVAC, Q1", "Second pass"}
+    assert http.get(f"/api/jobs/{plain['id']}").json()["name"] == "Second pass"  # job list follows the rename
+    assert http.patch(f"/api/groups/{gid}", json={"name": "   "}).status_code == 422
+    assert http.patch("/api/groups/999", json={"name": "x"}).status_code == 404
+
+
+def test_rejected_key_says_so(env, monkeypatch):
+    """treg answers 401 "invalid token": name the cause in the balance chip and pause the search."""
+    http, _ = env
+    transport = httpx.MockTransport(lambda _: httpx.Response(401, json={"detail": "invalid token"}))
+    monkeypatch.setattr(jobs, "client_factory", lambda: TregClient("old", http=httpx.Client(transport=transport)))
+    monkeypatch.setitem(api._balance_cache, "value", None)
+    assert "rejected your API key" in http.get("/api/balance").json()["error"]
+    job = http.post("/api/searches", json={**SEARCH, "max_spend": 1.0}).json()
+    assert job["status"] == "paused" and "rejected your API key" in job["message"]
+
+
+def test_old_database_gains_name_columns(tmp_path):
+    old = sqlite3.connect(tmp_path / "old.db")
+    old.execute("CREATE TABLE campaigns (id INTEGER PRIMARY KEY, kind TEXT, query TEXT, locations TEXT, created_at TEXT)")
+    old.execute("INSERT INTO campaigns (kind, query) VALUES ('maps', 'plumber')")
+    old.commit()
+    row = db.connect(str(tmp_path / "old.db")).execute("SELECT query, name FROM campaigns").fetchone()
+    assert tuple(row) == ("plumber", None)
