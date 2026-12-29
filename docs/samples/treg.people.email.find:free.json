@@ -1,0 +1,10 @@
+{
+ "output": {
+  "email": "patrick@stripe.com",
+  "verified": true
+ },
+ "_treg": {
+  "served_by": "crawl4ai.people.email.find",
+  "charged_micro": 0
+ }
+}

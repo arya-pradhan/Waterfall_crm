@@ -22,6 +22,10 @@ class Provider:
     parse: Callable[[Any], Any]  # None = miss
     est_cost_micro: int  # catalog price per hit, used for the pre-call budget check
 
+    @property
+    def free(self) -> bool:
+        return self.tool_id.endswith(":free")
+
 
 def _na(v: Any) -> Any:
     """Providers spell 'nothing' as 'N/A', '', or null."""
@@ -187,7 +191,7 @@ PEOPLE = [
         "leadsforge.people.search",
         _with_domain(lambda d, n: {"method": "POST", "body": {"companyDomains": {"include": [d]}, "limit": n}}),
         _leadsforge_people_parse,
-        0,
+        24500,  # was $0 in October 2026
     ),
 ]
 
@@ -287,5 +291,77 @@ VERIFY = [
         2000,
     ),
 ]
+
+# ---------------------------------------------------------------- treg Free (https://treg.to/free)
+# Never billed: a ":free" call stops at its limit (350/day and 50/hour per team; 30/day per people or
+# maps endpoint). treg picks the vendor. Kept out of the lists above so the report still compares
+# paid vendors head to head; pipeline.py puts these around them.
+
+
+def _free_maps_parse(data: Any) -> list[dict] | None:
+    rows = [
+        {
+            "name": it.get("name"),
+            "website": it.get("website"),
+            "domain": domain_of(it.get("website")),
+            "phone": it.get("phone"),
+            "address": it.get("address"),
+            "category": it.get("category"),
+            "rating": it.get("rating"),
+            "review_count": it.get("review_count"),
+            "place_id": it.get("place_id"),
+            "maps_url": it.get("url"),
+        }
+        for it in ((data or {}).get("output") or {}).get("places") or []
+        if it.get("name") and "perman" not in (it.get("business_status") or "")
+    ]
+    return rows or None
+
+
+def _free_people_parse(data: Any) -> list[dict] | None:
+    rows = []
+    for r in ((data or {}).get("output") or {}).get("people") or []:
+        first, _, last = (_na(r.get("name")) or "").partition(" ")
+        # Its "location" is where the person lives, not the company, so it can't feed location_conflict.
+        rows.append(_person(first, last, r.get("title"), r.get("profile_url")))
+    return [r for r in rows if r["name"]] or None
+
+
+def _free_email_parse(data: Any) -> dict | None:
+    out = (data or {}).get("output") or {}
+    return _email_hit(out.get("email"), out.get("verified"))
+
+
+FREE_MAPS = Provider(
+    "maps_search",
+    "treg.google.serp.maps:free",
+    # Returns one page of 20 and can't page, so it only serves searches that fit on one page.
+    lambda e: {"method": "POST", "body": {"q": f"{e['query']} in {e['location']}"}} if e.get("one_page") else None,
+    _free_maps_parse,
+    0,
+)
+FREE_PEOPLE = Provider(
+    "people_find",
+    "treg.people.search:free",
+    _with_domain(lambda d, n: {"method": "POST", "body": {"company_domain": d, "limit": n}}),
+    _free_people_parse,
+    0,
+)
+FREE_EMAIL = Provider(
+    "email_find",
+    "treg.people.email.find:free",
+    _needs("domain", "first_name", "last_name")(
+        lambda e: {"method": "POST", "body": {"first_name": e["first_name"], "last_name": e["last_name"], "domain": e["domain"]}}
+    ),
+    _free_email_parse,
+    0,
+)
+FREE_VERIFY = Provider(
+    "email_verify",
+    "treg.people.email.verify:free",
+    _needs("email")(lambda e: {"method": "POST", "body": {"email": e["email"]}}),
+    _verify_parse,
+    0,
+)
 
 BY_CAPABILITY = {"maps_search": MAPS, "people_find": PEOPLE, "email_find": EMAIL, "email_verify": VERIFY}

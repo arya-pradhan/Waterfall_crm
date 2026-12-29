@@ -35,6 +35,7 @@ class Result:
     call_id: str | None = None
     served_by: str | None = None
     error: str | None = None
+    retry_after_s: int | None = None
 
 
 class TregClient:
@@ -70,7 +71,8 @@ class TregClient:
             data = r.json()
         except ValueError:
             data = r.text
-        if r.status_code == 402:
+        # A refused ":free" call only means the free allowance is used up; the balance isn't involved.
+        if r.status_code == 402 and not tool_id.endswith(":free"):
             raise OutOfBalance(data)
         if _token_refused(r):  # otherwise every provider logs an "error" and the waterfall walks on for nothing
             raise BadToken
@@ -85,6 +87,7 @@ class TregClient:
             call_id=r.headers.get("X-Treg-Call-Id"),
             served_by=r.headers.get("X-Treg-Served-By"),
             error=None if ok else (r.headers.get("X-Treg-Error") or str(data)[:300]),
+            retry_after_s=int(wait) if (wait := r.headers.get("Retry-After", "")).isdigit() else None,
         )
 
     def balance_usd(self) -> float:

@@ -34,7 +34,7 @@ export function EmailBadge({ status }: { status: string | null }) {
   const [variant, label, help] =
     status === "valid" ? (["success", "Verified", "The mailbox exists. It doesn't prove the address belongs to this person."] as const)
     : status === "invalid" ? (["error", "Invalid", "This mailbox doesn't exist. Don't send to it."] as const)
-    : status.includes("risky") ? (["warning", "Can't confirm", "This company's server accepts any address, so this one can't be checked."] as const)
+    : /risky|catch_all|accept_all/.test(status) ? (["warning", "Can't confirm", "This company's server accepts any address, so this one can't be checked."] as const)
     : (["neutral", "Unknown", "The verifier couldn't tell."] as const);
   return (
     <Tooltip content={help} render={<span className="tip" tabIndex={0} />}>

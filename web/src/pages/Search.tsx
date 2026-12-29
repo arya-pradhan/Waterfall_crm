@@ -139,7 +139,7 @@ export function Search() {
                 <dt>Businesses</dt><dd>up to {estimate.companies}</dd>
                 <dt>Contacts</dt><dd>about {estimate.contacts}</dd>
               </dl>
-              <p className="muted">Based on {estimate.basis}.</p>
+              <p className="muted">Based on {estimate.basis}. Free treg calls are used first, so it can cost less.</p>
             </>
           ) : (
             <>

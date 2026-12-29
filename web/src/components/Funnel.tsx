@@ -11,6 +11,8 @@ const ROWS = [
   { key: "biz_email", label: "Email found", hint: "For at least one contact", stage: "emails" },
   { key: "biz_verified", label: "Email verified", hint: "The mailbox exists", stage: "emails" },
 ] as const;
+// One blue, dark to light down the stages; the lightest still stands out on white.
+const SHADES = ["#123a7a", "#1a51a8", "#2468d2", "#4583e4", "#5c93e6"];
 
 export function Funnel({ group, job }: { group: Group; job?: Job }) {
   const p = group.progress;
@@ -41,7 +43,7 @@ export function Funnel({ group, job }: { group: Group; job?: Job }) {
               <td className="plot">
                 {!waiting && (
                   <Tooltip content={detail} render={<div className={`hit${active ? " active" : ""}`} tabIndex={0} role="img" aria-label={detail} />}>
-                    <span className="bar" style={{ width: `${share}%` }} />
+                    <span className="bar" style={{ width: `${share}%`, ["--shade" as string]: SHADES[i] }} />
                   </Tooltip>
                 )}
               </td>
