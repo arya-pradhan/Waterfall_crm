@@ -101,7 +101,7 @@ def run(
 def _summary(parsed: Any) -> str:
     """The value we'd hand-check later: an email, or a short list of names."""
     if isinstance(parsed, dict):
-        return parsed.get("email") or parsed.get("status") or json.dumps(parsed)[:200]
+        return parsed.get("email") or parsed.get("phone") or parsed.get("status") or json.dumps(parsed)[:200]
     if isinstance(parsed, list):
         return f"{len(parsed)}: " + "; ".join(str(r.get("name")) for r in parsed[:5])
     return str(parsed)[:200]

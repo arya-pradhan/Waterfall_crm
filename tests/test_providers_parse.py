@@ -34,7 +34,7 @@ def test_litescrape_maps_parse():
     assert sum(r["domain"] is None for r in rows) == 1
 
 
-@pytest.mark.parametrize("tool_id", ["quickenrich.people.search", "dropleads.people.search", "leadsforge.people.search"])
+@pytest.mark.parametrize("tool_id", ["quickenrich.people.search", "dropleads.people.search", "leadocean.people.search"])
 def test_people_parse(tool_id):
     rows = by_id(tool_id).parse(sample(tool_id))
     assert rows and all(r["name"] for r in rows)

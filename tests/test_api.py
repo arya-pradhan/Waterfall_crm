@@ -19,7 +19,7 @@ def fake_treg():
         "anyapi.google.serp.maps": real("anyapi.google.serp.maps", 1750),
         "quickenrich.people.search": real("quickenrich.people.search", 0),
         "dropleads.people.search": real("dropleads.people.search", 0),
-        "leadsforge.people.search": real("leadsforge.people.search", 24500),
+        "leadocean.people.search": real("leadocean.people.search", 2000),
         "quickenrich.people.email.find": real("quickenrich.people.email.find", 4834),
         "trykitt.people.email.find": real("trykitt.people.email.find", 5000),
         "tomba.people.email.find": real("tomba.people.email.find", 8900),
@@ -100,7 +100,8 @@ def test_validation(env, monkeypatch):
     http, _ = env
     assert http.patch("/api/people/999", json={"status": "contacted"}).status_code == 404
     assert http.get("/api/companies/999").status_code == 404
-    assert http.post("/api/estimate", json={**SEARCH, "locations": []}).status_code == 422
+    assert http.post("/api/estimate", json={**SEARCH, "locations": ["  "]}).status_code == 422
+    assert http.post("/api/estimate", json={**SEARCH, "options": ["fax"]}).status_code == 422
     monkeypatch.delenv("TREG_TOKEN")
     assert http.post("/api/searches", json=SEARCH).status_code == 400
 

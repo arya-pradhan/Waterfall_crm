@@ -1,6 +1,6 @@
 import pytest
 
-from outreach import db, waterfall
+from outreach import db, jobs, waterfall
 from outreach.providers import Provider
 from outreach.treg_client import OutOfBalance, Result
 
@@ -14,6 +14,9 @@ class FakeClient:
 
     def balance_usd(self):
         return 0.42
+
+    def free_left(self, tool_id):
+        return {"left": 30, "limit": 30}
 
     def call(self, tool_id, *, method="POST", query=None, body=None, headers=None):
         self.calls.append(tool_id)
@@ -40,6 +43,7 @@ def email_provider(tool_id, cost=5000):
 @pytest.fixture(autouse=True)
 def fresh_free_limits():
     waterfall._free_again_at.clear()
+    jobs._free_cache["value"] = None
 
 
 @pytest.fixture

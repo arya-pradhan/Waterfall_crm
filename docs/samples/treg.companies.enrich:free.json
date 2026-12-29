@@ -1,0 +1,19 @@
+{
+ "output": {
+  "name": "Precision Heating & Air",
+  "domain": "precisionheatac.com",
+  "website": "precisionheatac.com",
+  "description": "Provider of heating, ventilation, and air conditioning products and services intended to focus on serving residential and light-commercial properties in Austin, Texas. The company offers air conditioning repair, installation, and maintenance, heating system repair and installation, indoor air quality solutions, attic insulation, duct repair, replacement and cleaning, air balancing, heat pump services, mini-split ductless AC, backup generator sales and 24/7 emergency HVAC.",
+  "industry": "Residential Building Construction",
+  "employees": "11 to 50",
+  "location": "Austin United States",
+  "linkedin_url": "https://www.linkedin.com/company/precision-heating-&-air-llc.",
+  "revenue": "<$1M",
+  "country": "US"
+ },
+ "_treg": {
+  "served_by": "getleadsio.companies.enrich",
+  "outcome": "hit",
+  "charged_micro": 0
+ }
+}

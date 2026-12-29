@@ -1,75 +1,63 @@
-import { useEffect, useMemo, useState, type FormEvent, type KeyboardEvent } from "react";
+import { useEffect, useState, type FormEvent } from "react";
 import { Link } from "react-router-dom";
 import { Banner } from "@cloudflare/kumo/components/banner";
 import { Button } from "@cloudflare/kumo/components/button";
+import { Checkbox } from "@cloudflare/kumo/components/checkbox";
 import { Input } from "@cloudflare/kumo/components/input";
 import { LayerCard } from "@cloudflare/kumo/components/layer-card";
 import { Meter } from "@cloudflare/kumo/components/meter";
-import { XIcon } from "@phosphor-icons/react";
-import { api, type Estimate, type Job } from "../api";
+import { api, type Estimate, type Job, type OptionKey } from "../api";
+import { CityPicker } from "../components/CityPicker";
 import { JobBadge, ResumeSearch } from "../components/bits";
 import { useApi, usd } from "../hooks";
+
+/** Whole cents, so the breakdown lines up: $0.14, or <$0.01. */
+const cents = (n: number) => (n > 0 && n < 0.01 ? "<$0.01" : usd(n));
 
 export function Search() {
   const [query, setQuery] = useState("");
   const [name, setName] = useState("");
-  const [cityDraft, setCityDraft] = useState("");
   const [cities, setCities] = useState<string[]>([]);
+  const [typingCity, setTypingCity] = useState(false);
   const [perCity, setPerCity] = useState(20);
+  const [total, setTotal] = useState(100); // businesses wanted when there are no cities
+  const [options, setOptions] = useState<OptionKey[]>([]);
+  const count = cities.length ? perCity : total;
   const [cap, setCap] = useState("");
   const [capTouched, setCapTouched] = useState(false);
   const [estimate, setEstimate] = useState<Estimate | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [starting, setStarting] = useState(false);
   const jobs = useApi(api.jobs, [], 3000);
-  // web/public/cities.txt: "City, ST" per line, biggest first (US Census 2024). Edit it to add places.
-  const cityList = useApi(() => fetch("/cities.txt").then((r) => r.text()).then((t) => t.split("\n").filter(Boolean)));
-  const suggestions = useMemo(() => {
-    const q = cityDraft.trim().toLowerCase();
-    const out: string[] = [];
-    if (q.length < 2) return out;
-    for (const c of cityList.data ?? []) {
-      if (c.toLowerCase().startsWith(q) && !cities.includes(c) && out.push(c) === 6) break;
-    }
-    return out;
-  }, [cityDraft, cityList.data, cities]);
+  const optionList = useApi(api.options);
 
   // Re-estimate shortly after the inputs settle; prefill the cap until the user edits it.
   useEffect(() => {
-    if (query.trim().length < 2 || !cities.length) return setEstimate(null);
+    if (query.trim().length < 2 || typingCity) return setEstimate(null);
+    let stale = false; // an older answer must not replace a newer one
     const t = setTimeout(async () => {
       try {
-        const e = await api.estimate({ query, locations: cities, per_location: perCity });
+        const e = await api.estimate({ query, locations: cities, per_location: count, options });
+        if (stale) return;
         setEstimate(e);
         if (!capTouched) setCap(e.suggested_cap_usd.toFixed(2));
       } catch (e) {
         setError(e instanceof Error ? e.message : String(e));
       }
     }, 400);
-    return () => clearTimeout(t);
-  }, [query, cities, perCity, capTouched]);
-
-  const addCity = (value = cityDraft) => {
-    const c = value.trim();
-    if (c && !cities.includes(c)) setCities([...cities, c]);
-    setCityDraft("");
-  };
-  const onCityKey = (e: KeyboardEvent<HTMLInputElement>) => {
-    if (e.key === "Enter") {  // not ",": "Austin, TX" needs the comma
-      e.preventDefault();
-      addCity();
-    }
-  };
+    return () => { stale = true; clearTimeout(t); };
+  }, [query, cities, typingCity, count, options, capTouched]);
 
   const start = async (e: FormEvent) => {
     e.preventDefault();
     setError(null);
     setStarting(true);
     try {
-      await api.startSearch({ query: query.trim(), locations: cities, per_location: perCity, name: name.trim() || undefined, max_spend: Number(cap) || undefined });
+      await api.startSearch({ query: query.trim(), locations: cities, per_location: count, options, name: name.trim() || undefined, max_spend: Number(cap) || undefined });
       setQuery("");
       setName("");
       setCities([]);
+      setOptions([]);
       setCapTouched(false);
       jobs.refresh();
     } catch (e) {
@@ -79,12 +67,12 @@ export function Search() {
     }
   };
 
-  const ready = query.trim().length >= 2 && cities.length > 0 && Number(cap) > 0;
+  const ready = query.trim().length >= 2 && !typingCity && Number(cap) > 0;
 
   // Same default the server uses (db.group_name).
-  const defaultName = query.trim() && cities.length
-    ? `${query.trim()} in ${cities[0].replace(/, USA$/, "")}${cities.length > 1 ? ` (+${cities.length - 1} more)` : ""}`
-    : "HVAC contractor in Austin, TX";
+  const defaultName = !query.trim() ? "HVAC contractor in Austin, TX"
+    : cities.length ? `${query.trim()} in ${cities[0].replace(/, USA$/, "")}${cities.length > 1 ? ` (+${cities.length - 1} more)` : ""}`
+    : `${query.trim()} across the US`;
 
   return (
     <>
@@ -92,36 +80,27 @@ export function Search() {
         <form className="stack" onSubmit={start}>
           <Input size="lg" label="Business type" description="What you'd type into Google Maps" value={query}
             onChange={(e) => setQuery(e.target.value)} placeholder="HVAC contractor" required />
-          <div>
-            <Input size="lg" label="Cities" description="Pick a suggestion, or type any town and press Enter. Add as many as you like."
-              value={cityDraft}
-              list="city-suggestions"
-              autoComplete="off"
-              // Picking a suggestion fills in an exact match: add it straight away.
-              onChange={(e) => (suggestions.includes(e.target.value) ? addCity(e.target.value) : setCityDraft(e.target.value))}
-              onKeyDown={onCityKey}
-              onBlur={() => addCity()}
-              placeholder="Austin, TX"
-            />
-            <datalist id="city-suggestions">
-              {suggestions.map((c) => <option key={c} value={c} />)}
-            </datalist>
-            {cities.length > 0 && (
-              <div className="chips">
-                {cities.map((c) => (
-                  <span className="chip" key={c}>
-                    {c}
-                    <Button size="sm" variant="ghost" shape="circle" icon={XIcon} aria-label={`Remove ${c}`} onClick={() => setCities(cities.filter((x) => x !== c))} />
-                  </span>
-                ))}
-              </div>
-            )}
-          </div>
+          <CityPicker cities={cities} onChange={setCities} onTyping={setTypingCity} />
           <Input size="lg" label="Group name" required={false} description="Results are saved under this name. You can rename it later."
             value={name} onChange={(e) => setName(e.target.value)} maxLength={80} placeholder={defaultName} />
+          <fieldset className="options-set">
+            <legend>Also look up</legend>
+            <p className="sub">Every search finds the person in charge and their work email. These add to the cost.</p>
+            {optionList.data?.map((o) => {
+              const line = estimate?.lines.find((l) => l.key === o.key);
+              return (
+                <div className="option" key={o.key}>
+                  <Checkbox label={o.label} checked={options.includes(o.key)}
+                    onCheckedChange={(on) => setOptions(on === true ? [...options, o.key] : options.filter((k) => k !== o.key))} />
+                  <span className="price">{line ? `+${cents(line.cost_usd)}` : ""}</span>
+                  <span className="sub">{o.about}. Costs {o.price}{o.key === "company" && ", after 30 free a day"}.</span>
+                </div>
+              );
+            })}
+          </fieldset>
           <div className="pair">
-            <Input size="lg" type="number" label="Businesses per city" description="Between 1 and 500" min={1} max={500} value={perCity}
-              onChange={(e) => setPerCity(Math.max(1, Math.min(500, Number(e.target.value) || 1)))} />
+            <Input size="lg" type="number" label={cities.length ? "Businesses per city" : "Businesses in total"} description="Between 1 and 500" min={1} max={500} value={count}
+              onChange={(e) => (cities.length ? setPerCity : setTotal)(Math.max(1, Math.min(500, Number(e.target.value) || 1)))} />
             <Input size="lg" type="number" label="Spending cap (USD)" description="The search pauses before going over" min={0.01} step={0.01} value={cap}
               onChange={(e) => { setCap(e.target.value); setCapTouched(true); }} />
           </div>
@@ -139,7 +118,18 @@ export function Search() {
                 <dt>Businesses</dt><dd>up to {estimate.companies}</dd>
                 <dt>Contacts</dt><dd>about {estimate.contacts}</dd>
               </dl>
-              <p className="muted">Based on {estimate.basis}. Free treg calls are used first, so it can cost less.</p>
+              <table className="costs">
+                <thead><tr><th>Step</th><th>Lookups</th><th>Free</th><th>Cost</th></tr></thead>
+                <tbody>
+                  {estimate.lines.filter((l) => l.chosen).map((l) => (
+                    <tr key={l.key}><th>{l.label}</th><td>{l.count}</td><td>{l.free || "—"}</td><td>{cents(l.cost_usd)}</td></tr>
+                  ))}
+                </tbody>
+              </table>
+              {estimate.cities.length > 0 && (
+                <p>Looks in the biggest US cities, up to 20 businesses each: {estimate.cities.slice(0, 4).join("; ")}{estimate.cities.length > 4 && ` and ${estimate.cities.length - 4} more`}.</p>
+              )}
+              <p className="muted">Counts the free calls you have left today{estimate.without_free_usd > estimate.cost_usd && `; without them it would be ${usd(estimate.without_free_usd)}`}. Based on {estimate.basis}. Most lookups that find nothing are free.</p>
             </>
           ) : (
             <>
@@ -150,7 +140,7 @@ export function Search() {
                 <li>Finds their work email and checks that it exists</li>
                 <li>Scores each contact so the best fit comes first</li>
               </ol>
-              <p className="muted">Add a business type and a city to see the cost. Nothing is sent to anyone.</p>
+              <p className="muted">Add a business type to see the cost. Nothing is sent to anyone.</p>
             </>
           )}
         </LayerCard>
@@ -177,7 +167,8 @@ function JobRow({ job, onChange }: { job: Job; onChange: () => void }) {
     : !p ? 0
     : job.stage === "maps" ? (p.companies ? 10 : 0)
     : job.stage === "people" ? 10 + 40 * (p.people_searched / Math.max(p.with_domain, 1))
-    : job.stage === "emails" ? 50 + 50 * (p.enriched / Math.max(p.contacts, 1))
+    : job.stage === "emails" ? 50 + 40 * (p.enriched / Math.max(p.contacts, 1))
+    : job.stage === "extras" ? 92
     : 98;
   return (
     <li>

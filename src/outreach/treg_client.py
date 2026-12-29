@@ -111,6 +111,18 @@ class TregClient:
         return b.json()["balance_micro"] / 1e6
 
 
+    def free_left(self, tool_id: str) -> dict | None:
+        """{"left", "limit"} for one ":free" tool today, from its catalog page (reading it is free)."""
+        r = self.http.get(f"{self.base}/catalog/endpoints/{tool_id.removesuffix(':free')}",
+                          headers={"X-Treg-Token": self.token})
+        r.raise_for_status()
+        d = r.json()["endpoint"].get("daily_free") or {}
+        if d.get("left") is None:
+            return None
+        paused = bool(d.get("unavailable_until"))  # treg's shared free capacity ran out for now
+        return {"left": 0 if paused else d["left"], "limit": d["limit"]}
+
+
 def _token_refused(r: httpx.Response) -> bool:
     """treg's own 401 ({"detail": "invalid token"}), as opposed to one relayed from a provider."""
     return r.status_code == 401 and '"invalid token"' in r.text

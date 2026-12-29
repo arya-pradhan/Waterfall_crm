@@ -34,7 +34,11 @@ export function CompanyPage() {
           {c.rating != null && <span>{c.rating}★ from {c.review_count} reviews</span>}
           {c.phone && <a className="link" href={`tel:${c.phone}`}>{c.phone}</a>}
           {c.address && <span>{c.address}</span>}
+          {c.industry && <span>{c.industry}</span>}
+          {c.size && <span>{c.size} employees</span>}
+          {c.revenue && <span>{c.revenue} revenue</span>}
         </div>
+        {c.description && <p className="about">{c.description}</p>}
         <div className="row">
           {c.website && <a href={c.website} target="_blank" rel="noreferrer" className="link">Open website</a>}
           {c.maps_url && <a href={c.maps_url} target="_blank" rel="noreferrer" className="link">Open in Google Maps</a>}
@@ -106,6 +110,8 @@ function Contact({ person: p, onChange }: { person: Person; onChange: () => void
           <EmailBadge status={p.email_status} />
           {p.linkedin_url && <a href={p.linkedin_url} target="_blank" rel="noreferrer" className="link">LinkedIn</a>}
         </span>
+        {p.phone && <a className="link sub" href={`tel:${p.phone}`}>{p.phone}{p.phone_type && ` (${p.phone_type})`}</a>}
+        {p.personal_email && <span className="sub">{p.personal_email} (personal)</span>}
         <Flags reason={p.score_reason} />
       </div>
       <div className="row bottom">
