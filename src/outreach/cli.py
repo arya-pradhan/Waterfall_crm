@@ -247,6 +247,7 @@ def export(out: Path = typer.Argument(Path("data/contacts.csv"))):
     rows = conn.execute(f"""
         SELECT p.id, c.name AS company, c.domain, c.phone AS company_phone, c.address, c.category, c.rating,
                c.review_count, p.name, p.title, p.email, p.email_status, p.source_provider, p.linkedin_url,
+               p.phone AS personal_phone, p.personal_email, c.location AS searched_city,
                {LATEST_SCORE} AS score, {LATEST_REASON} AS score_reason, p.status, p.follow_up_date
         FROM people p JOIN companies c ON c.id = p.company_id ORDER BY score DESC NULLS LAST""").fetchall()
     out.parent.mkdir(parents=True, exist_ok=True)

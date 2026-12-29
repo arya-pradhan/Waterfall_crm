@@ -19,11 +19,12 @@ from fastapi import Depends, FastAPI, HTTPException
 from fastapi.responses import FileResponse
 from pydantic import BaseModel, Field, StringConstraints
 
-from . import db, drafting, jobs
+from . import db, drafting, jobs, pipeline, scoring
 
 load_dotenv()
 
 GroupName = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=80)]
+City = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=120)]
 Status = Literal["new", "contacted", "replied", "meeting", "closed"]
 
 LATEST_SCORE = """(SELECT score FROM scores s WHERE s.entity_type = 'person' AND s.entity_id = p.id ORDER BY s.id DESC LIMIT 1)"""
@@ -64,8 +65,9 @@ def _one(conn: sqlite3.Connection, sql: str, *args) -> dict:
 
 class SearchIn(BaseModel):
     query: str = Field(min_length=2, examples=["HVAC contractor"])
-    locations: list[str] = Field(min_length=1, examples=[["Austin, TX, USA"]])
-    per_location: int = Field(20, ge=1, le=500)
+    locations: list[City] = Field([], examples=[["Austin, TX, USA"]], description="Empty = the biggest US cities")
+    per_location: int = Field(20, ge=1, le=500, description="Per city, or in total without cities")
+    options: list[Literal["phone", "personal_email", "company"]] = Field([], description="Optional lookups (pipeline.EXTRAS)")
     name: GroupName | None = Field(None, description="What to call the group; default = query + place")
     max_spend: float | None = Field(None, gt=0, description="USD cap for this search; default = estimate + 20%")
 
@@ -88,25 +90,35 @@ def balance():
     """Remaining treg balance for the corner chip. Cached 30s so page polling doesn't hammer treg."""
     if time.monotonic() - _balance_cache["at"] > 30 or _balance_cache["value"] is None:
         try:
-            _balance_cache["value"] = {"balance_usd": jobs.client_factory().balance_usd(), "error": None}
+            _balance_cache["value"] = {"balance_usd": jobs.client_factory().balance_usd(), "error": None,
+                                       "free": jobs.free_usage()}
         except Exception as e:  # show the problem in the chip instead of breaking the page
-            _balance_cache["value"] = {"balance_usd": None, "error": str(e)[:200]}
+            _balance_cache["value"] = {"balance_usd": None, "error": str(e)[:200], "free": []}
         _balance_cache["at"] = time.monotonic()
     v = _balance_cache["value"]
     return {**v, "low": v["balance_usd"] is not None and v["balance_usd"] < LOW_BALANCE_USD}
 
 
+@app.get("/api/options")
+def search_options():
+    """The optional lookups a search can include, with their prices."""
+    return [{"key": k, "label": x.label, "about": x.about, "price": x.price} for k, x in pipeline.EXTRAS.items()]
+
+
 @app.post("/api/estimate")
 def estimate(body: SearchIn, conn: sqlite3.Connection = Conn):
-    return jobs.estimate(conn, body.locations, body.per_location)
+    free = jobs.free_usage() if os.environ.get("TREG_TOKEN") else []
+    return jobs.estimate(conn, body.locations, body.per_location, body.options, free)
 
 
 @app.post("/api/searches", status_code=201)
 def start_search(body: SearchIn, conn: sqlite3.Connection = Conn):
     if not os.environ.get("TREG_TOKEN"):
         raise HTTPException(400, "TREG_TOKEN is not set — add it to .env and restart")
-    cap = body.max_spend or jobs.estimate(conn, body.locations, body.per_location)["suggested_cap_usd"]
-    job_id = jobs.create(conn, body.query.strip(), [l.strip() for l in body.locations if l.strip()], body.per_location, cap, body.name)
+    cap = body.max_spend or jobs.estimate(conn, body.locations, body.per_location, body.options)["suggested_cap_usd"]
+    query = body.query.strip()
+    name = body.name or (None if body.locations else f"{query} across the US")
+    job_id = jobs.create(conn, query, body.locations, body.per_location, cap, name, list(dict.fromkeys(body.options)))
     jobs.submit(job_id)
     return jobs.get(conn, job_id)
 
@@ -174,15 +186,15 @@ def group_contacts(group_id: int, conn: sqlite3.Connection = Conn):
     """One row per contact; companies with nobody found still get a row (person fields null)."""
     _one(conn, "SELECT id FROM campaigns WHERE id = ?", group_id)
     rows = conn.execute(f"""
-        SELECT c.id AS company_id, c.name AS company, c.domain, c.website, c.phone, c.location, c.category,
+        SELECT c.id AS company_id, c.name AS company, c.domain, c.website, c.phone, c.address, c.location, c.category,
                c.rating, c.review_count,
                p.id AS person_id, p.name, p.title, p.email, p.email_status, p.linkedin_url, p.status,
-               p.follow_up_date, {LATEST_SCORE} AS score, {LATEST_REASON} AS score_reason
+               p.phone AS person_phone, p.phone_type, p.personal_email, p.follow_up_date, {LATEST_SCORE} AS score, {LATEST_REASON} AS score_reason
         FROM campaign_companies cc JOIN companies c ON c.id = cc.company_id
         LEFT JOIN people p ON p.company_id = c.id
         WHERE cc.campaign_id = ?
         ORDER BY score DESC NULLS LAST, c.name""", (group_id,)).fetchall()
-    return [dict(r) for r in rows]
+    return [{**dict(r), "place": scoring.place_of(r["address"], r["location"])} for r in rows]
 
 
 # ---------------------------------------------------------------- company profile

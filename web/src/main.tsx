@@ -3,7 +3,7 @@ import { createRoot } from "react-dom/client";
 import { BrowserRouter, Link, Route, Routes, useLocation } from "react-router-dom";
 import { Banner } from "@cloudflare/kumo/components/banner";
 import { Sidebar } from "@cloudflare/kumo/components/sidebar";
-import { TooltipProvider } from "@cloudflare/kumo/components/tooltip";
+import { Tooltip, TooltipProvider } from "@cloudflare/kumo/components/tooltip";
 import { LinkProvider } from "@cloudflare/kumo";
 import { HouseIcon, KanbanIcon, MagnifyingGlassIcon, TableIcon, WarningCircleIcon } from "@phosphor-icons/react";
 import { api, type Balance as BalanceData } from "./api";
@@ -32,9 +32,24 @@ function Balance({ data }: { data: BalanceData | null }) {
   if (!data) return null;
   if (data.error) return <span className="balance problem">treg not connected</span>;
   return (
-    <span className={`balance${data.low ? " low" : ""}`} title="Prepaid treg credit left. Every search stops at its own spending cap.">
+    <Tooltip side="bottom" align="end" content={<FreeCalls free={data.free} />}
+      render={<span className={`balance${data.low ? " low" : ""}`} tabIndex={0} />}>
       treg balance <strong>{usd(data.balance_usd)}</strong>
-    </span>
+    </Tooltip>
+  );
+}
+
+/** What the balance shows when pointed at: today's free calls, which are used before the balance is. */
+function FreeCalls({ free }: { free: BalanceData["free"] }) {
+  const now = new Date();
+  const reset = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate() + 1));
+  if (!free.length) return <>treg didn't report today's free calls.</>;
+  return (
+    <div className="free-calls">
+      <strong>Free calls left today</strong>
+      <dl>{free.map((f) => <div key={f.label}><dt>{f.label}</dt><dd>{f.left} of {f.limit}</dd></div>)}</dl>
+      <p>Used before your balance. They reset at {reset.toLocaleTimeString([], { hour: "numeric", minute: "2-digit" })}, and treg allows 50 an hour in total.</p>
+    </div>
   );
 }
 

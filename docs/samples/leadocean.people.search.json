@@ -1,0 +1,124 @@
+{
+ "success": true,
+ "data": [
+  {
+   "profile_data": {
+    "profile_url": "https://www.linkedin.com/in/example-0",
+    "profile_full_name": "Jane Example",
+    "profile_first_name": "Jane",
+    "profile_last_name": "Example",
+    "profile_headline": "Project Manager at Precision Heating & Air, LLC.",
+    "profile_picture": {
+     "url": null
+    },
+    "profile_address": {
+     "city": "Pflugerville",
+     "state": "TX",
+     "country_code": "US",
+     "continent": "North America"
+    }
+   },
+   "contact_data": {
+    "contact_current_experiences": [
+     {
+      "company_name": "Precision Heating & Air",
+      "company_domain": "precisionheatac.com",
+      "company_industry": "Industrial Machinery Manufacturing",
+      "company_logo_url": "https://img.leadoceancdn.com/uJjFOe37bW",
+      "company_social_links": {
+       "linkedin": {
+        "url": "https://www.linkedin.com/company/precision-heating-&-air-llc."
+       }
+      },
+      "company_employees": {
+       "number_of_employees": 13,
+       "number_of_employees_code": "11-50",
+       "number_of_employees_min": 11,
+       "number_of_employees_max": 50
+      },
+      "job_title": "Project Manager",
+      "job_seniority": {
+       "job_level": "Manager",
+       "score": null
+      },
+      "start_date": "2019-01-01",
+      "current": true
+     }
+    ],
+    "has_email": true,
+    "email_status": "untested",
+    "email_type": "personal",
+    "email_types": [
+     "personal"
+    ],
+    "has_phone": true
+   },
+   "meta": {}
+  },
+  {
+   "profile_data": {
+    "profile_url": "https://www.linkedin.com/in/example-1",
+    "profile_full_name": "Sam Sample",
+    "profile_first_name": "Sam",
+    "profile_last_name": "Sample",
+    "profile_headline": "Precision Heating & Air, Inc.",
+    "profile_picture": {
+     "url": null
+    },
+    "profile_address": {
+     "city": "San Diego County",
+     "state": "CA",
+     "country_code": "US",
+     "continent": "North America"
+    }
+   },
+   "contact_data": {
+    "contact_current_experiences": [
+     {
+      "company_name": "Precision Heating & Air",
+      "company_domain": "precisionheatac.com",
+      "company_industry": "Industrial Machinery Manufacturing",
+      "company_logo_url": "https://img.leadoceancdn.com/uJjFOe37bW",
+      "company_social_links": {
+       "linkedin": {
+        "url": "https://www.linkedin.com/company/precision-heating-&-air-llc."
+       }
+      },
+      "company_employees": {
+       "number_of_employees": 13,
+       "number_of_employees_code": "11-50",
+       "number_of_employees_min": 11,
+       "number_of_employees_max": 50
+      },
+      "job_title": "Owner",
+      "job_seniority": {
+       "job_level": "C-Team",
+       "score": null
+      },
+      "start_date": "1990-01-01",
+      "current": true
+     }
+    ],
+    "has_email": true,
+    "email_status": "unknown",
+    "email_type": "work",
+    "email_types": [
+     "work_other",
+     "personal"
+    ],
+    "has_phone": true
+   },
+   "meta": {}
+  }
+ ],
+ "meta": {
+  "source": "leadocean",
+  "schema": "leadocean.person.v1",
+  "total": null,
+  "records": 5,
+  "unsupportedFilters": [],
+  "count": 5,
+  "limit": 5,
+  "credits": 5
+ }
+}

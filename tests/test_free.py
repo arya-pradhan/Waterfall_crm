@@ -57,13 +57,13 @@ def test_free_people_search_goes_before_the_paid_vendor_and_the_cap_holds(conn):
     client = fake_treg()
     pipeline.maps_campaign(conn, client, Budget(1.0), "HVAC contractor", ["Abilene, TX, USA"], say=quiet)
     client.answers["quickenrich.people.search"] = client.answers["dropleads.people.search"] = (200, {}, 0)  # both miss
-    budget = Budget(0.01)
+    budget = Budget(0.004)
     with pytest.raises(BudgetExceeded):  # free is used up here, and the paid vendor costs more than the cap
         pipeline.find_people(conn, client, budget, limit=1, say=quiet)
-    assert "leadsforge.people.search" not in client.calls and budget.spent_micro == 0
+    assert "leadocean.people.search" not in client.calls and budget.spent_micro == 0
 
     waterfall._free_again_at.clear()
     client.answers[P.FREE_PEOPLE.tool_id] = real(P.FREE_PEOPLE.tool_id, 0)
     pipeline.find_people(conn, client, budget, limit=1, say=quiet)
-    assert "leadsforge.people.search" not in client.calls
+    assert "leadocean.people.search" not in client.calls
     assert conn.execute("SELECT COUNT(*) FROM people").fetchone()[0] == 2

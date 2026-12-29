@@ -44,7 +44,7 @@ export function Outreach() {
             <Table.Row>
               <Table.Head>Business</Table.Head>
               <Table.Head>Contact</Table.Head>
-              <Table.Head>Email</Table.Head>
+              <Table.Head>Email and phone</Table.Head>
               <Table.Head className="num">Score</Table.Head>
               <Table.Head>Stage</Table.Head>
             </Table.Row>
@@ -54,6 +54,7 @@ export function Outreach() {
               <Table.Row key={`${r.company_id}-${r.person_id ?? "none"}`}>
                 <Table.Cell>
                   <Link className="link strong" to={`/companies/${r.company_id}`}>{r.company}</Link>
+                  {r.place && <span className="sub place" title={r.address ?? undefined}>{r.place}</span>}
                   <span className="sub">
                     {[r.rating != null && `${r.rating}★ (${r.review_count})`, r.domain ?? "no website"].filter(Boolean).join(", ")}
                   </span>
@@ -64,6 +65,8 @@ export function Outreach() {
                 </Table.Cell>
                 <Table.Cell>
                   <span className="email">{r.email ?? <span className="muted">—</span>}<EmailBadge status={r.email_status} /></span>
+                  {r.person_phone && <a className="link sub" href={`tel:${r.person_phone}`}>{r.person_phone}{r.phone_type && ` (${r.phone_type})`}</a>}
+                  {r.personal_email && <span className="sub">{r.personal_email} (personal)</span>}
                   <Flags reason={r.score_reason} />
                 </Table.Cell>
                 <Table.Cell className="num"><Score score={r.score} reason={r.score_reason} /></Table.Cell>

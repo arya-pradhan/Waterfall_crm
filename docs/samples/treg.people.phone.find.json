@@ -1,0 +1,12 @@
+{
+ "output": {
+  "phone": "+15125550123",
+  "line_type": "mobile",
+  "country_code": "US"
+ },
+ "_treg": {
+  "served_by": "quickenrich.people.phone.find",
+  "outcome": "hit",
+  "charged_micro": 4834
+ }
+}

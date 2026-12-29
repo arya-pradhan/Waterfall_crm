@@ -156,14 +156,14 @@ def _dropleads_people_parse(data: Any) -> list[dict] | None:
     return [r for r in rows if r["name"]] or None
 
 
-def _leadsforge_people_parse(data: Any) -> list[dict] | None:
+def _leadocean_people_parse(data: Any) -> list[dict] | None:
     rows = []
-    for r in (data or {}).get("leads") or []:
-        loc = ((r.get("company") or {}).get("location")) or {}
-        rows.append(_person(
-            r.get("firstName"), r.get("lastName"), r.get("jobTitle"), r.get("linkedinUrl"),
-            ", ".join(x for x in (loc.get("city"), loc.get("state")) if x) or None,
-        ))
+    for r in (data or {}).get("data") or []:
+        who = r.get("profile_data") or {}
+        jobs = (r.get("contact_data") or {}).get("contact_current_experiences") or [{}]
+        # Its address is where the person lives, not the company, so it can't feed location_conflict.
+        rows.append(_person(who.get("profile_first_name"), who.get("profile_last_name"), jobs[0].get("job_title"),
+                            who.get("profile_url")))
     return [r for r in rows if r["name"]] or None
 
 
@@ -188,10 +188,10 @@ PEOPLE = [
     ),
     Provider(
         "people_find",
-        "leadsforge.people.search",
-        _with_domain(lambda d, n: {"method": "POST", "body": {"companyDomains": {"include": [d]}, "limit": n}}),
-        _leadsforge_people_parse,
-        24500,  # was $0 in October 2026
+        "leadocean.people.search",
+        _with_domain(lambda d, n: {"method": "GET", "query": {"domain": d, "limit": n}}),  # treg allows 1-10
+        _leadocean_people_parse,
+        5000,  # $0.001 per person returned, and we ask for 5; an empty answer is free
     ),
 ]
 
@@ -364,4 +364,65 @@ FREE_VERIFY = Provider(
     0,
 )
 
-BY_CAPABILITY = {"maps_search": MAPS, "people_find": PEOPLE, "email_find": EMAIL, "email_verify": VERIFY}
+# ---------------------------------------------------------------- optional lookups (Search page checkboxes)
+# Routed: treg tries its vendors cheapest first and never goes past X-Treg-Route-Max-Cost. A miss is free.
+
+
+def _capped(usd: str) -> dict:
+    return {"X-Treg-Route-Max-Cost": usd}
+
+
+def _linkedin(e: Entity) -> str | None:
+    url = _na(e.get("linkedin_url"))
+    return url if url and "linkedin.com/in/" in url else None
+
+
+def _phone_build(e: Entity) -> Request | None:
+    body = {"linkedin_url": _linkedin(e)}
+    if e.get("domain") and _na(e.get("first_name")) and _na(e.get("last_name")):
+        body.update(domain=e["domain"], first_name=e["first_name"], last_name=e["last_name"])
+    body = {k: v for k, v in body.items() if v}
+    return {"method": "POST", "body": body, "headers": _capped("0.02")} if body else None
+
+
+def _phone_parse(data: Any) -> dict | None:
+    out = (data or {}).get("output") or {}
+    return {"phone": out["phone"], "line_type": _na(out.get("line_type"))} if _na(out.get("phone")) else None
+
+
+def _company_parse(data: Any) -> dict | None:
+    out = (data or {}).get("output") or {}
+    row = {"description": out.get("description"), "industry": out.get("industry"),
+           "size": out.get("employees"), "revenue": out.get("revenue")}
+    row = {k: str(v) for k, v in row.items() if _na(v)}
+    return row or None
+
+
+PHONE = [Provider("phone_find", "treg.people.phone.find", _phone_build, _phone_parse, 20000)]
+PERSONAL_EMAIL = [Provider(
+    "personal_email_find",
+    "treg.people.email.find.personal",
+    # Only the $0.005 vendor fits under this limit, and it needs a LinkedIn profile. The next one costs $0.04.
+    lambda e: {"method": "POST", "body": {"linkedin_url": _linkedin(e)}, "headers": _capped("0.005")} if _linkedin(e) else None,
+    _free_email_parse,
+    5000,
+)]
+COMPANY = [Provider(
+    "company_enrich",
+    "treg.companies.enrich",
+    _needs("domain")(lambda e: {"method": "POST", "body": {"domain": e["domain"]}, "headers": _capped("0.002")}),
+    _company_parse,
+    2000,
+)]
+FREE_COMPANY = Provider(
+    "company_enrich",
+    "treg.companies.enrich:free",
+    _needs("domain")(lambda e: {"method": "POST", "body": {"domain": e["domain"]}}),
+    _company_parse,
+    0,
+)
+
+BY_CAPABILITY = {
+    "maps_search": MAPS, "people_find": PEOPLE, "email_find": EMAIL, "email_verify": VERIFY,
+    "phone_find": PHONE, "personal_email_find": PERSONAL_EMAIL, "company_enrich": COMPANY,
+}

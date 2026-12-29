@@ -8,6 +8,8 @@ import csv
 import sqlite3
 import uuid
 from collections.abc import Callable
+from dataclasses import dataclass
+from itertools import islice
 from pathlib import Path
 
 from . import db, providers, scoring, waterfall
@@ -22,27 +24,42 @@ def new_run_id() -> str:
 
 
 PAGE = 20  # Maps results per page
+CITIES = Path(__file__).resolve().parents[2] / "web" / "public" / "cities.txt"  # "City, ST", biggest first
+
+
+def big_cities(n: int) -> list[str]:
+    with CITIES.open() as f:
+        return [line.strip() for line in islice(f, n) if line.strip()]
 
 
 def maps_campaign(conn: sqlite3.Connection, client: TregClient, budget: Budget, query: str,
                   metros: list[str], limit: int = 20, say: Progress = print,
                   campaign_id: int | None = None) -> int:
     """Up to `limit` places per metro, fetched a page at a time. Pass campaign_id to resume a group:
-    pages already fetched replay from the cache for free."""
+    pages already fetched replay from the cache for free.
+
+    No metros = the whole US. Maps has no nationwide search (it bunches up in one town), so take a page
+    from each of the biggest cities until the group has `limit` places."""
     if campaign_id is None:
         campaign_id = db.create_campaign(conn, "maps", query, metros)
     run_id = new_run_id()
-    for metro in metros:
+    nationwide, group = not metros, set()
+    # Twice the cities it should take, so a few short pages don't leave the group short.
+    for metro in metros or big_cities(2 * -(-limit // PAGE)):
+        want = min(PAGE, limit - len(group)) if nationwide else limit
+        if want <= 0:
+            break
         found = added = 0
-        for start in range(0, limit, PAGE):
+        for start in range(0, want, PAGE):
             out = waterfall.run(conn, client, budget, [providers.FREE_MAPS, *providers.MAPS],
-                                {"query": query, "location": metro, "limit": min(PAGE, limit - start), "start": start,
-                                 "one_page": limit <= PAGE},
+                                {"query": query, "location": metro, "limit": min(PAGE, want - start), "start": start,
+                                 "one_page": want <= PAGE},
                                 entity_type="campaign", entity_id=campaign_id, run_id=run_id)
-            rows = (out.hit or [])[: limit - found]
+            rows = (out.hit or [])[: want - found]
             for row in rows:
-                _, created = db.upsert_company(conn, campaign_id, {**row, "location": metro})
+                company_id, created = db.upsert_company(conn, campaign_id, {**row, "location": metro})
                 added += created
+                group.add(company_id)
             found += len(rows)
             if len(out.hit or []) < PAGE:  # last page (or a miss): Maps has no more for this metro
                 break
@@ -134,6 +151,57 @@ def enrich_emails(conn: sqlite3.Connection, client: TregClient, budget: Budget, 
         status = fields.get("email_status") or ("" if out.settled else "ERROR, will retry")
         say(f"{p['name']} [{p['domain']}] -> {email or 'no email'} {status}  "
             f"via {out.provider.tool_id if out.provider else '-'}")
+
+
+@dataclass(frozen=True)
+class Extra:
+    """An optional lookup the user can add to a search."""
+    label: str
+    about: str
+    price: str
+    table: str  # which rows it fills in: people or companies
+    done: str  # timestamp column: set once every provider has answered
+    finders: list[providers.Provider]
+    save: Callable[[dict], dict]  # a hit -> the columns to store
+
+
+EXTRAS = {
+    "phone": Extra("Personal phone", "The contact's own number, usually a mobile", "up to $0.02 per number found",
+                   "people", "phone_searched_at", providers.PHONE,
+                   lambda h: {"phone": h["phone"], "phone_type": h["line_type"]}),
+    "personal_email": Extra("Personal email", "Their non-work address. Needs a LinkedIn profile, so many are skipped",
+                            "$0.005 per address found", "people", "personal_email_searched_at", providers.PERSONAL_EMAIL,
+                            lambda h: {"personal_email": h["email"]}),
+    "company": Extra("Company details", "What they do, industry, employees and revenue range",
+                     "up to $0.002 per business", "companies", "details_searched_at",
+                     [providers.FREE_COMPANY, *providers.COMPANY], lambda h: h),
+}
+
+
+def extras_todo(conn: sqlite3.Connection, key: str, campaign_id: int) -> list[sqlite3.Row]:
+    x = EXTRAS[key]
+    if x.table == "people":
+        sql = f"SELECT p.*, c.domain FROM people p JOIN companies c ON c.id = p.company_id WHERE p.{x.done} IS NULL"
+    else:
+        sql = f"SELECT c.* FROM companies c WHERE c.{x.done} IS NULL AND c.domain IS NOT NULL"
+    group_sql, args = _in_group(campaign_id, "c.id")
+    return conn.execute(f"{sql}{group_sql} ORDER BY 1", args).fetchall()
+
+
+def find_extras(conn: sqlite3.Connection, client: TregClient, budget: Budget, options: list[str], *,
+                campaign_id: int, say: Progress = print) -> None:
+    run_id = new_run_id()
+    for key in options:
+        x = EXTRAS[key]
+        for row in extras_todo(conn, key, campaign_id):
+            out = waterfall.run(conn, client, budget, x.finders, dict(row), run_id=run_id, entity_id=row["id"],
+                                entity_type="person" if x.table == "people" else "company")
+            fields = {x.done: _now(conn)} if out.settled else {}
+            if out.hit:
+                fields.update(x.save(out.hit))
+            if fields:
+                db.update(conn, x.table, row["id"], **fields)
+            say(f"{x.label}: {row['name']} -> {'found' if out.hit else 'nothing found' if out.settled else 'ERROR, will retry'}")
 
 
 def score_people(conn: sqlite3.Connection, campaign_id: int | None = None) -> int:

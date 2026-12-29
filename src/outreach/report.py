@@ -10,6 +10,9 @@ CAPABILITY_TITLES = {
     "people_find": "People at a company",
     "email_verify": "Email verification",
     "maps_search": "Google Maps sourcing",
+    "phone_find": "Phone numbers",
+    "personal_email_find": "Personal email",
+    "company_enrich": "Company details",
 }
 
 

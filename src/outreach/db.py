@@ -179,6 +179,16 @@ def _migrate(conn: sqlite3.Connection) -> None:
     for table in ("campaigns", "jobs"):  # user-chosen group names; NULL = use the default (group_name)
         if "name" not in {r["name"] for r in conn.execute(f"PRAGMA table_info({table})")}:
             conn.execute(f"ALTER TABLE {table} ADD COLUMN name TEXT")
+    added = {
+        "people": ("phone", "phone_type", "phone_searched_at", "personal_email", "personal_email_searched_at"),
+        "companies": ("description", "revenue", "details_searched_at"),
+        "jobs": ("options",),  # JSON list of optional lookups (pipeline.EXTRAS)
+    }
+    for table, names in added.items():
+        have = {r["name"] for r in conn.execute(f"PRAGMA table_info({table})")}
+        for col in names:
+            if have and col not in have:
+                conn.execute(f"ALTER TABLE {table} ADD COLUMN {col} TEXT")
     # Group membership used to live only in companies.campaign_id (first group to find a company).
     conn.execute("""INSERT OR IGNORE INTO campaign_companies (campaign_id, company_id)
                     SELECT campaign_id, id FROM companies WHERE campaign_id IS NOT NULL""")

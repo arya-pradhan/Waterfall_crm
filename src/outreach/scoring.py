@@ -44,6 +44,12 @@ def state_of(text: str | None) -> str | None:
     return None
 
 
+def place_of(address: str | None, searched: str | None) -> str | None:
+    """'4413 Sayles Blvd, Abilene, TX 79605' -> 'Abilene, TX'; without an address, the city we searched."""
+    m = re.search(r"([^,]+),\s*([A-Z]{2})(?:\s+\d{5}(?:-\d{4})?)?(?:,\s*(?:USA|United States))?\s*$", address or "")
+    return f"{m[1].strip()}, {m[2]}" if m else (searched or "").removesuffix(", USA") or None
+
+
 def location_conflict(company: dict, person: dict) -> str | None:
     """Where we found the business vs. where the data provider thinks the company is."""
     ours = state_of(company.get("address")) or state_of(company.get("location"))

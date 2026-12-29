@@ -1,6 +1,6 @@
 """Background searches: one job at a time, in a worker thread inside the server.
 
-A job runs one group through the pipeline: Maps -> people -> emails + verify -> score.
+A job runs one group through the pipeline: Maps -> people -> emails + verify -> chosen extras -> score.
 State lives in the `jobs` table, and progress is counted from the data itself, so closing the
 browser tab changes nothing. If the server stops mid-run, the job is marked paused on the next
 start; resuming re-runs the steps, which skip finished rows and replay fetched answers from the
@@ -11,6 +11,9 @@ import json
 import queue
 import sqlite3
 import threading
+import time
+from collections.abc import Sequence
+from concurrent.futures import ThreadPoolExecutor
 from typing import Any
 
 from . import db, pipeline, providers
@@ -29,10 +32,10 @@ _worker_lock = threading.Lock()
 
 
 def create(conn: sqlite3.Connection, query: str, locations: list[str], per_location: int, max_spend_usd: float,
-           name: str | None = None) -> int:
+           name: str | None = None, options: Sequence[str] = ()) -> int:
     cur = conn.execute(
-        "INSERT INTO jobs (query, locations, per_location, max_spend_micro, name) VALUES (?, ?, ?, ?, ?)",
-        (query, json.dumps(locations), per_location, int(round(max_spend_usd * 1e6)), name),
+        "INSERT INTO jobs (query, locations, per_location, max_spend_micro, name, options) VALUES (?, ?, ?, ?, ?, ?)",
+        (query, json.dumps(locations), per_location, int(round(max_spend_usd * 1e6)), name, json.dumps(list(options))),
     )
     conn.commit()
     return cur.lastrowid
@@ -108,9 +111,13 @@ def run(job_id: int) -> None:
             pipeline.find_people(conn, client, budget, limit=everything, keep=1, say=say, campaign_id=campaign_id)
             _set(conn, job_id, stage="emails")
             pipeline.enrich_emails(conn, client, budget, limit=everything, say=say, campaign_id=campaign_id)
+            options = json.loads(job["options"] or "[]")
+            _set(conn, job_id, stage="extras")
+            pipeline.find_extras(conn, client, budget, options, say=say, campaign_id=campaign_id)
             _set(conn, job_id, stage="scoring")
             pipeline.score_people(conn, campaign_id)
-            leftover = _unsettled(conn, campaign_id)
+            leftover = _unsettled(conn, campaign_id) + sum(
+                len(pipeline.extras_todo(conn, k, campaign_id)) for k in options)
             if leftover:
                 _set(conn, job_id, status="paused", message=f"{leftover} lookups hit provider errors — resume to retry")
             else:
@@ -153,6 +160,7 @@ def get(conn: sqlite3.Connection, job_id: int) -> dict | None:
         return None
     job = dict(row)
     job["locations"] = json.loads(job["locations"])
+    job["options"] = json.loads(job["options"] or "[]")
     if job["campaign_id"]:  # the group may have been renamed since the search started
         job["name"] = conn.execute("SELECT name FROM campaigns WHERE id = ?", (job["campaign_id"],)).fetchone()[0]
     job["name"] = db.group_name(job["name"], job["query"], job["locations"])
@@ -181,17 +189,53 @@ def progress(conn: sqlite3.Connection, campaign_id: int) -> dict:
     return {k: (v or 0) for k, v in {**dict(r), **dict(p)}.items()}
 
 
-# ---------------------------------------------------------------- estimate
+# ---------------------------------------------------------------- free calls + estimate
 
-# Used until there's history to average. Rough, from the first real run (2026-10-07).
-DEFAULTS = {"domain_rate": 0.9, "contact_rate": 0.8, "people_cost": 1400, "email_cost": 5000, "verify_cost": 1100,
+FREE_TOOLS = {  # what the balance shows -> treg's free tool
+    "Google Maps searches": providers.FREE_MAPS.tool_id,
+    "People searches": providers.FREE_PEOPLE.tool_id,
+    "Work email lookups": providers.FREE_EMAIL.tool_id,
+    "Email checks": providers.FREE_VERIFY.tool_id,
+    "Company details": providers.FREE_COMPANY.tool_id,
+}
+_free_cache: dict = {"at": 0.0, "value": None}
+
+
+def free_usage() -> list[dict]:
+    """[{label, tool_id, left, limit}] for today, cached a minute. Tools treg won't report on are left out."""
+    if _free_cache["value"] is None or time.monotonic() - _free_cache["at"] > 60:
+        client = client_factory()
+
+        def ask(item: tuple[str, str]) -> dict | None:
+            try:
+                left = client.free_left(item[1])
+            except Exception:  # only a display number: never break the balance or an estimate over it
+                return None
+            return {"label": item[0], "tool_id": item[1], **left} if left else None
+
+        with ThreadPoolExecutor(len(FREE_TOOLS)) as pool:
+            _free_cache["value"] = [r for r in pool.map(ask, FREE_TOOLS.items()) if r]
+        _free_cache["at"] = time.monotonic()
+    return _free_cache["value"]
+
+
+# Used until there's history to average. Rough, from the first real runs (October and December 2026).
+DEFAULTS = {"domain_rate": 0.9, "contact_rate": 0.8, "people_missed": 0.25, "email_cost": 5000, "verify_cost": 1100,
             "maps_ms": 8000, "people_ms": 600, "email_ms": 6000}
+# Optional lookups: average cost and time per row asked, allowing for misses, which are free.
+EXTRA_COST = {"phone": 5000, "personal_email": 2500, "company": 900}
+PAID_PEOPLE_ANSWERS = 0.31  # how often the paid people vendor finds anyone (treg's catalog, 2026-12-29)
+EXTRA_MS = {"phone": 2500, "personal_email": 1500, "company": 1000}
+# How often a free call answers, so the paid one isn't needed. ponytail: from a handful of live calls;
+# average enrichment_attempts instead once there are a few hundred.
+FREE_ANSWERS = {"maps": 1.0, "people": 0.3, "email": 0.4, "verify": 1.0, "company": 0.9}
 
 
-def estimate(conn: sqlite3.Connection, locations: list[str], per_location: int) -> dict:
-    """Cost and time for a new search, from averages of past live (non-cache, non-benchmark) calls."""
+def estimate(conn: sqlite3.Connection, locations: list[str], per_location: int, options: Sequence[str] = (),
+             free: list[dict] | None = None) -> dict:
+    """Cost and time for a new search: averages of past live (non-cache, non-benchmark) paid calls, minus what
+    today's remaining free calls (`free`, from free_usage) should cover. No locations = nationwide."""
     q = lambda sql, *a: conn.execute(sql, a).fetchone()[0]  # noqa: E731
-    # Paid calls only: free ones run out (30 a day), so averaging them in would understate a big search.
     live = "cache_hit = 0 AND mode = 'waterfall' AND tool_id NOT LIKE '%:free'"
     searched = q("SELECT COUNT(*) FROM companies WHERE people_searched_at IS NOT NULL")
     history = searched >= 10
@@ -203,27 +247,61 @@ def estimate(conn: sqlite3.Connection, locations: list[str], per_location: int) 
         people_asked = q(f"SELECT COUNT(DISTINCT entity_id) FROM enrichment_attempts WHERE capability='email_find' AND {live}") or 1
         h["email_cost"] = q(f"SELECT COALESCE(SUM(cost_micro),0) FROM enrichment_attempts WHERE capability='email_find' AND {live}") / people_asked
         h["verify_cost"] = q(f"SELECT COALESCE(SUM(cost_micro),0) FROM enrichment_attempts WHERE capability='email_verify' AND {live}") / people_asked
-        # Hits at today's prices, not what was charged: leadsforge.people.search used to cost $0.
-        h["people_cost"] = sum(p.est_cost_micro * q(
-            f"SELECT COUNT(*) FROM enrichment_attempts WHERE capability='people_find' AND hit = 1 AND tool_id = ? AND {live}",
-            p.tool_id) for p in providers.PEOPLE) / searched
+        # Businesses every $0 vendor missed, which go on to the free search and then the paid vendor.
+        last_zero = [p for p in providers.PEOPLE if not p.est_cost_micro][-1]
+        h["people_missed"] = q(f"SELECT COUNT(DISTINCT entity_id) FROM enrichment_attempts WHERE hit = 0 AND tool_id = ? AND {live}",
+                               last_zero.tool_id) / searched
         h["email_ms"] = q(f"""SELECT COALESCE(SUM(latency_ms),0) FROM enrichment_attempts
                               WHERE capability IN ('email_find','email_verify') AND {live}""") / people_asked
         h["people_ms"] = q(f"SELECT COALESCE(SUM(latency_ms),0) FROM enrichment_attempts WHERE capability='people_find' AND {live}") / searched
         h["maps_ms"] = q(f"SELECT AVG(latency_ms) FROM enrichment_attempts WHERE capability='maps_search' AND {live} AND hit = 1") or DEFAULTS["maps_ms"]
 
-    pages = len(locations) * -(-per_location // pipeline.PAGE)  # ceil
-    companies = len(locations) * per_location
-    contacts = companies * h["domain_rate"] * h["contact_rate"]
-    maps_cost = pages * providers.MAPS[0].est_cost_micro
-    cost = maps_cost + companies * h["domain_rate"] * h["people_cost"] + contacts * (h["email_cost"] + h["verify_cost"])
-    ms = pages * h["maps_ms"] + companies * h["domain_rate"] * h["people_ms"] + contacts * h["email_ms"]
+    pages = (len(locations) or 1) * -(-per_location // pipeline.PAGE)  # ceil
+    companies = (len(locations) or 1) * per_location
+    sites = companies * h["domain_rate"]
+    contacts = sites * h["contact_rate"]
+    left = {f["tool_id"]: f["left"] for f in free or []}
+
+    def line(key: str, label: str, count: float, unit: float, tool: providers.Provider | None = None,
+             asked: float | None = None) -> dict:
+        """asked: how many rows get as far as the free tool, when that isn't all of them."""
+        asked = count if asked is None else asked
+        used = min(left.get(tool.tool_id, 0), asked) if tool else 0
+        full = count * unit
+        saved = full * used / asked * FREE_ANSWERS[key] if used else 0
+        return {"key": key, "label": label, "count": round(count), "free": round(used), "full": full, "cost": full - saved}
+
+    # The free people search only sees businesses the two $0 vendors missed, and the paid vendor comes last.
+    last_resort = max(p.est_cost_micro for p in providers.PEOPLE)
+    lines = [
+        line("maps", "Find businesses", pages, providers.MAPS[0].est_cost_micro,
+             providers.FREE_MAPS if not locations or per_location <= pipeline.PAGE else None),
+        line("people", "Find who's in charge", sites, h["people_missed"] * last_resort * PAID_PEOPLE_ANSWERS, providers.FREE_PEOPLE,
+             asked=sites * h["people_missed"]),
+        line("email", "Find work emails", contacts, h["email_cost"], providers.FREE_EMAIL),
+        line("verify", "Check the emails", contacts, h["verify_cost"], providers.FREE_VERIFY),
+    ]
+    for key, x in pipeline.EXTRAS.items():
+        lines.append(line(key, x.label, sites if x.table == "companies" else contacts, EXTRA_COST[key],
+                          providers.FREE_COMPANY if key == "company" else None))
+    chosen = [r for r in lines if r["key"] not in pipeline.EXTRAS or r["key"] in options]
+    cost, full = sum(r["cost"] for r in chosen), sum(r["full"] for r in chosen)
+    counts = {r["key"]: r["count"] for r in lines}
+    ms = (pages * h["maps_ms"] + sites * h["people_ms"] + contacts * h["email_ms"]
+          + sum(counts[k] * EXTRA_MS[k] for k in options))
+    # A call is refused when its full price would cross the cap, so leave room for the priciest one. Free
+    # calls aren't taken off here: the search shouldn't stop halfway because they ran out.
+    priciest = max(p.est_cost_micro for ps in (providers.PEOPLE, providers.EMAIL) for p in ps)
     return {
         "companies": companies,
         "contacts": round(contacts),
         "cost_usd": round(cost / 1e6, 4),
+        "without_free_usd": round(full / 1e6, 4),
+        "lines": [{"key": r["key"], "label": r["label"], "count": r["count"], "free": r["free"],
+                   "cost_usd": round(r["cost"] / 1e6, 4), "chosen": r in chosen} for r in lines],
         "minutes": round(ms / 60000, 1),
-        "suggested_cap_usd": round(max(0.01, cost / 1e6 * 1.2), 2),
+        "suggested_cap_usd": round((full * 1.2 + priciest) / 1e6 + 0.005, 2),
         "basis": "your past runs" if history else "catalog defaults",
+        "cities": [] if locations else pipeline.big_cities(pages),
         "note": "Upper bound on companies: Maps may return fewer for small towns or narrow categories.",
     }

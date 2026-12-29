@@ -122,6 +122,29 @@ p { margin: 0; }
 .pair { display: grid; grid-template-columns: 1fr 1fr; gap: 20px; }
 .chips { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 12px; }
 .chip { display: inline-flex; align-items: center; gap: 4px; padding: 2px 4px 2px 12px; border: 1px solid var(--line); border-radius: 8px; background: var(--surface); }
+.city { position: relative; }
+.options { position: absolute; z-index: 20; left: 0; right: 0; margin: 6px 0 0; padding: 6px; list-style: none; background: var(--surface); border: 1px solid var(--line); border-radius: 10px; box-shadow: 0 8px 24px rgb(27 36 48 / 0.12); }
+.options li { display: flex; justify-content: space-between; padding: 9px 12px; border-radius: 6px; cursor: pointer; }
+.options li b { font-weight: 600; }
+.options li[aria-selected="true"] { background: var(--color-kumo-tint); color: var(--brand); }
+.options-set { display: flex; flex-direction: column; gap: 14px; margin: 0; padding: 0; border: 0; }
+.options-set legend { padding: 0; font-weight: 500; }
+.option { display: grid; grid-template-columns: 1fr auto; gap: 2px 16px; padding-top: 14px; border-top: 1px solid var(--line); }
+.option .sub { grid-column: 1 / -1; }
+.price { font-weight: 600; }
+/* Kumo's checkbox outline is too faint to see on the off-white page. */
+[data-kumo-component="Checkbox"] { border: 1px solid #7a8594; }
+[data-kumo-component="Checkbox"][data-checked] { border-color: var(--brand); background: var(--brand); }
+.costs { width: 100%; border-collapse: collapse; font-size: 15px; }
+.costs th { padding: 6px 0; text-align: left; font-weight: 400; }
+.costs thead th { color: var(--ink-2); }
+.costs td, .costs thead th:not(:first-child) { padding-left: 12px; text-align: right; font-variant-numeric: tabular-nums; }
+.costs tbody tr { border-top: 1px solid var(--line); }
+.free-calls { display: flex; flex-direction: column; gap: 8px; max-width: 280px; padding: 4px; }
+.free-calls dl { margin: 0; }
+.free-calls dl div { display: flex; justify-content: space-between; gap: 24px; }
+.free-calls dd { margin: 0; font-weight: 600; }
+.about { max-width: 75ch; }
 .estimate { gap: 14px; }
 .big { font-size: 44px; font-weight: 600; line-height: 1; letter-spacing: -0.02em; }
 .estimate dl { display: grid; grid-template-columns: auto 1fr; gap: 6px 20px; margin: 0; }
