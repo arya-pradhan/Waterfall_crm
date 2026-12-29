@@ -1,0 +1,30 @@
+{
+ "output": {
+  "people": [
+   {
+    "name": "Jane Example",
+    "profile_url": "https://www.linkedin.com/in/example-0",
+    "title": "Senior Software Engineer",
+    "company": "Stripe",
+    "company_domain": "stripe.com",
+    "location": "Berlin, BE, DE",
+    "summary": "Engineering at Stripe"
+   },
+   {
+    "name": "Sam Q Sample",
+    "profile_url": "https://www.linkedin.com/in/example-1",
+    "title": "Account Executive",
+    "company": "Stripe",
+    "company_domain": "stripe.com",
+    "location": "Chicago, IL, US",
+    "summary": "Account Executive @ Stripe"
+   }
+  ],
+  "count": null,
+  "next_cursor": null
+ },
+ "_treg": {
+  "served_by": "leadocean.people.search",
+  "charged_micro": 0
+ }
+}

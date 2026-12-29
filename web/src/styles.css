@@ -1,7 +1,7 @@
 @import "@cloudflare/kumo/styles/standalone";
 
-/* Waterfall CRM on top of Kumo (@cloudflare/kumo). Kumo owns components, surfaces and light/dark;
-   this file sets the brand color and type size, then lays out the pages.
+/* Waterfall CRM on top of Kumo (@cloudflare/kumo). The app is light only
+   (data-mode="light" in index.html). This file sets surfaces, the brand blue and type size, then lays out the pages.
    Kumo's CSS is layered and this isn't, so anything here wins: select by class, never by bare
    element inside a Kumo component. */
 
@@ -12,23 +12,19 @@
   --text-sm: 15px;
   --text-base: 17px;
   --text-lg: 18px;
-  --brand: #0b6a88;
+  --brand: #1f5fc4;
   --color-kumo-brand: var(--brand);
-  --color-kumo-brand-hover: #08546c;
+  --color-kumo-brand-hover: #184da1;
   --text-color-kumo-link: var(--brand);
-  --text-color-kumo-subtle: #5c6468;
+  --text-color-kumo-subtle: #586271;
+  --text-color-kumo-default: #1b2430;
+  --color-kumo-canvas: #f3f5f8;
+  --color-kumo-line: #d9dfe7;
+  --color-kumo-tint: #eaf1fc;
   --ink: var(--text-color-kumo-default);
   --ink-2: var(--text-color-kumo-subtle);
   --line: var(--color-kumo-line);
   --surface: var(--color-kumo-base);
-  --bar: var(--brand);
-}
-:root[data-mode="dark"] {
-  --color-kumo-brand: #187a97;
-  --color-kumo-brand-hover: #146981;
-  --text-color-kumo-link: #74c4de;
-  --text-color-kumo-subtle: #a9b0b4;
-  --bar: #3f9fbd;
 }
 
 body { margin: 0; background: var(--color-kumo-canvas); color: var(--ink); font-size: 17px; line-height: 1.5; }
@@ -61,9 +57,9 @@ p { margin: 0; }
 .shell { min-height: 100vh; }
 .shell > aside { position: sticky; top: 0; height: 100svh; }
 .brand { display: inline-flex; align-items: center; gap: 10px; font-size: 19px; font-weight: 600; }
-.brand svg { fill: var(--bar); }
+.brand svg { fill: var(--brand); }
 .main { flex: 1; min-width: 0; }
-.topbar { display: flex; align-items: center; gap: 16px; padding: 24px 40px 0; }
+.topbar { display: flex; align-items: center; gap: 16px; padding: 20px 40px; background: var(--surface); border-bottom: 1px solid var(--line); }
 .topbar-text { flex: 1; min-width: 0; }
 .menu-trigger { display: none; }
 .page { display: flex; flex-direction: column; gap: 40px; max-width: 1240px; padding: 28px 40px 72px; }
@@ -105,7 +101,7 @@ p { margin: 0; }
   background-repeat: no-repeat;
 }
 .hit { display: flex; align-items: center; height: 100%; width: 100%; border-radius: 4px; }
-.bar { display: block; height: 24px; background: var(--bar); border-radius: 0 4px 4px 0; transition: width 500ms ease; }
+.bar { display: block; height: 24px; background: var(--shade); border-radius: 0 4px 4px 0; transition: width 500ms ease; }
 .hit:hover .bar { filter: brightness(1.12); }
 .hit.active .bar { animation: working 1.6s ease-in-out infinite alternate; }
 @keyframes working { to { opacity: 0.55; } }
@@ -144,7 +140,7 @@ p { margin: 0; }
 
 /* ---------- CRM board ---------- */
 .board { display: grid; grid-template-columns: repeat(5, minmax(190px, 1fr)); gap: 12px; overflow-x: auto; padding: 2px 2px 12px; }
-.column { display: flex; flex-direction: column; gap: 10px; min-height: 340px; padding: 10px; border-radius: 12px; background: var(--color-kumo-tint, var(--color-kumo-elevated)); }
+.column { display: flex; flex-direction: column; gap: 10px; min-height: 340px; padding: 10px; border-radius: 12px; background: #e8ecf1; }
 .column.over { outline: 2px solid var(--brand); }
 .column h2 { display: flex; justify-content: space-between; font-size: 18px; }
 .column > .card { gap: 6px; padding: 14px; border: 1px solid var(--line); border-radius: 8px; background: var(--surface); cursor: grab; overflow-wrap: anywhere; }
@@ -160,7 +156,7 @@ p { margin: 0; }
 }
 @media (max-width: 860px) {
   .menu-trigger { display: block; }
-  .topbar { padding: 16px 16px 0; }
+  .topbar { padding: 14px 16px; }
   .topbar-text p { display: none; }
   .page { padding: 24px 16px 48px; }
   .card { padding: 20px 16px; }

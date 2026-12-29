@@ -1,5 +1,5 @@
 <!doctype html>
-<html lang="en">
+<html lang="en" data-mode="light">
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
@@ -7,13 +7,6 @@
     <link rel="preconnect" href="https://fonts.googleapis.com" />
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
     <link href="https://fonts.googleapis.com/css2?family=Figtree:wght@400..700&display=swap" rel="stylesheet" />
-    <script>
-      // Kumo reads its theme from data-mode; follow the computer's light/dark setting.
-      const dark = matchMedia("(prefers-color-scheme: dark)");
-      const setMode = () => (document.documentElement.dataset.mode = dark.matches ? "dark" : "light");
-      setMode();
-      dark.addEventListener("change", setMode);
-    </script>
   </head>
   <body>
     <div id="root"></div>

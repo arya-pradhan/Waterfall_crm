@@ -35,8 +35,9 @@ def maps_campaign(conn: sqlite3.Connection, client: TregClient, budget: Budget, 
     for metro in metros:
         found = added = 0
         for start in range(0, limit, PAGE):
-            out = waterfall.run(conn, client, budget, providers.MAPS,
-                                {"query": query, "location": metro, "limit": min(PAGE, limit - start), "start": start},
+            out = waterfall.run(conn, client, budget, [providers.FREE_MAPS, *providers.MAPS],
+                                {"query": query, "location": metro, "limit": min(PAGE, limit - start), "start": start,
+                                 "one_page": limit <= PAGE},
                                 entity_type="campaign", entity_id=campaign_id, run_id=run_id)
             rows = (out.hit or [])[: limit - found]
             for row in rows:
@@ -86,8 +87,11 @@ def find_people(conn: sqlite3.Connection, client: TregClient, budget: Budget, *,
     companies = conn.execute(
         f"SELECT * FROM companies WHERE domain IS NOT NULL AND people_searched_at IS NULL{group_sql} ORDER BY id LIMIT ?",
         (*group_args, limit)).fetchall()
+    # Vendors that cost $0 first, then treg's free search (30 a day), then the paid vendor.
+    zero = [p for p in providers.PEOPLE if not p.est_cost_micro]
+    finders = [*zero, providers.FREE_PEOPLE, *(p for p in providers.PEOPLE if p.est_cost_micro)]
     for c in companies:
-        out = waterfall.run(conn, client, budget, providers.PEOPLE, {"domain": c["domain"], "per_company": 5},
+        out = waterfall.run(conn, client, budget, finders, {"domain": c["domain"], "per_company": 5},
                             entity_type="company", entity_id=c["id"], run_id=run_id)
         kept = scoring.rank_people(out.hit or [])[:keep]
         for p in kept:
@@ -110,8 +114,10 @@ def enrich_emails(conn: sqlite3.Connection, client: TregClient, budget: Budget, 
     people = conn.execute(f"""
         SELECT p.*, c.domain FROM people p JOIN companies c ON c.id = p.company_id
         WHERE {where} AND c.domain IS NOT NULL{group_sql} ORDER BY p.id LIMIT ?""", (*group_args, limit)).fetchall()
+    # Benchmarks compare the paid vendors; a normal run spends the free allowance first.
+    finders = providers.EMAIL if benchmark else [providers.FREE_EMAIL, *providers.EMAIL]
     for p in people:
-        out = waterfall.run(conn, client, budget, providers.EMAIL, dict(p),
+        out = waterfall.run(conn, client, budget, finders, dict(p),
                             entity_type="person", entity_id=p["id"], run_id=run_id, stop_on_hit=not benchmark)
         fields = {"enriched_at": _now(conn)} if out.settled else {}
         if out.hit and not p["email"]:
@@ -119,7 +125,7 @@ def enrich_emails(conn: sqlite3.Connection, client: TregClient, budget: Budget, 
                           linkedin_url=p["linkedin_url"] or out.hit.get("linkedin_url"))
         email = fields.get("email") or p["email"]
         if verify and email and p["email_status"] is None:
-            v = waterfall.run(conn, client, budget, providers.VERIFY, {"email": email},
+            v = waterfall.run(conn, client, budget, [providers.FREE_VERIFY, *providers.VERIFY], {"email": email},
                               entity_type="person", entity_id=p["id"], run_id=run_id)
             if v.hit:
                 fields.update(email_verified=int(v.hit["valid"]), email_status=v.hit["status"])

@@ -184,14 +184,15 @@ def progress(conn: sqlite3.Connection, campaign_id: int) -> dict:
 # ---------------------------------------------------------------- estimate
 
 # Used until there's history to average. Rough, from the first real run (2026-10-07).
-DEFAULTS = {"domain_rate": 0.9, "contact_rate": 0.8, "email_cost": 5000, "verify_cost": 1100,
+DEFAULTS = {"domain_rate": 0.9, "contact_rate": 0.8, "people_cost": 1400, "email_cost": 5000, "verify_cost": 1100,
             "maps_ms": 8000, "people_ms": 600, "email_ms": 6000}
 
 
 def estimate(conn: sqlite3.Connection, locations: list[str], per_location: int) -> dict:
     """Cost and time for a new search, from averages of past live (non-cache, non-benchmark) calls."""
     q = lambda sql, *a: conn.execute(sql, a).fetchone()[0]  # noqa: E731
-    live = "cache_hit = 0 AND mode = 'waterfall'"
+    # Paid calls only: free ones run out (30 a day), so averaging them in would understate a big search.
+    live = "cache_hit = 0 AND mode = 'waterfall' AND tool_id NOT LIKE '%:free'"
     searched = q("SELECT COUNT(*) FROM companies WHERE people_searched_at IS NOT NULL")
     history = searched >= 10
     h = dict(DEFAULTS)
@@ -202,6 +203,10 @@ def estimate(conn: sqlite3.Connection, locations: list[str], per_location: int) 
         people_asked = q(f"SELECT COUNT(DISTINCT entity_id) FROM enrichment_attempts WHERE capability='email_find' AND {live}") or 1
         h["email_cost"] = q(f"SELECT COALESCE(SUM(cost_micro),0) FROM enrichment_attempts WHERE capability='email_find' AND {live}") / people_asked
         h["verify_cost"] = q(f"SELECT COALESCE(SUM(cost_micro),0) FROM enrichment_attempts WHERE capability='email_verify' AND {live}") / people_asked
+        # Hits at today's prices, not what was charged: leadsforge.people.search used to cost $0.
+        h["people_cost"] = sum(p.est_cost_micro * q(
+            f"SELECT COUNT(*) FROM enrichment_attempts WHERE capability='people_find' AND hit = 1 AND tool_id = ? AND {live}",
+            p.tool_id) for p in providers.PEOPLE) / searched
         h["email_ms"] = q(f"""SELECT COALESCE(SUM(latency_ms),0) FROM enrichment_attempts
                               WHERE capability IN ('email_find','email_verify') AND {live}""") / people_asked
         h["people_ms"] = q(f"SELECT COALESCE(SUM(latency_ms),0) FROM enrichment_attempts WHERE capability='people_find' AND {live}") / searched
@@ -211,7 +216,7 @@ def estimate(conn: sqlite3.Connection, locations: list[str], per_location: int) 
     companies = len(locations) * per_location
     contacts = companies * h["domain_rate"] * h["contact_rate"]
     maps_cost = pages * providers.MAPS[0].est_cost_micro
-    cost = maps_cost + contacts * (h["email_cost"] + h["verify_cost"])
+    cost = maps_cost + companies * h["domain_rate"] * h["people_cost"] + contacts * (h["email_cost"] + h["verify_cost"])
     ms = pages * h["maps_ms"] + companies * h["domain_rate"] * h["people_ms"] + contacts * h["email_ms"]
     return {
         "companies": companies,

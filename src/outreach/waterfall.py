@@ -6,6 +6,7 @@ what the report (and the provider-order decision) is built from.
 
 import json
 import sqlite3
+import time
 from dataclasses import dataclass, field
 from typing import Any, Callable
 
@@ -13,6 +14,12 @@ from . import db
 from .budget import Budget
 from .providers import Entity, Provider
 from .treg_client import OutOfBalance, TregClient
+
+
+# Free tools that hit their limit -> when to try them again. Until then the paid providers do the work.
+# ponytail: in memory, so a restart re-asks each free tool once; store it if that ever matters.
+_free_again_at: dict[str, float] = {}
+FREE_WAIT_S = 15 * 60  # when treg doesn't say how long
 
 
 @dataclass
@@ -58,6 +65,8 @@ def run(
         if cached is not None:
             data, ok, status = cached, True, 200
             log.update(latency_ms=0, cost_micro=0, cache_hit=1, status_code=200)
+        elif p.free and time.monotonic() < _free_again_at.get(p.tool_id, 0):
+            continue
         else:
             budget.check(p.est_cost_micro)
             try:
@@ -72,6 +81,9 @@ def run(
                        call_id=res.call_id, error=res.error)
             if ok:
                 db.cache_put(conn, key, p.tool_id, request, data)
+            elif p.free:  # the paid providers after it still decide whether this row is settled
+                if res.status in (402, 429, 503):
+                    _free_again_at[p.tool_id] = time.monotonic() + (res.retry_after_s or FREE_WAIT_S)
             else:
                 outcome.errored = True
 

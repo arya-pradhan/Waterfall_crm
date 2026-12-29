@@ -21,7 +21,7 @@ def fake_treg():
         "anyapi.google.serp.maps": real("anyapi.google.serp.maps", 1750),
         "quickenrich.people.search": real("quickenrich.people.search", 0),
         "dropleads.people.search": real("dropleads.people.search", 0),
-        "leadsforge.people.search": real("leadsforge.people.search", 0),
+        "leadsforge.people.search": real("leadsforge.people.search", 24500),
         "quickenrich.people.email.find": (200, {"success": False, "data": []}, 0),  # miss
         "trykitt.people.email.find": real("trykitt.people.email.find", 5000),
         "tomba.people.email.find": real("tomba.people.email.find", 8900),
@@ -66,7 +66,7 @@ def test_benchmark_and_report(conn):
     stats = {s["tool_id"]: s for s in report.provider_stats(conn, "email_find")}
     assert stats["quickenrich.people.email.find"]["hit_rate"] == 0
     assert stats["hunter.people.email.find"]["cost_per_hit"] == 24500
-    assert [s["rank"] for s in report.provider_stats(conn, "email_find")] == [1, 2, 3, 4]
+    assert [s["rank"] for s in report.provider_stats(conn, "email_find")] == [1, 2, 3, 4, None]  # the free tool is listed, unranked
 
     # mark tomba's answer wrong, kitt's right -> accuracy + cost per correct hit
     ids = {r["tool_id"]: r["id"] for r in conn.execute("SELECT id, tool_id FROM enrichment_attempts WHERE capability='email_find' AND hit=1 AND cache_hit=0")}

@@ -19,7 +19,7 @@ def fake_treg():
         "anyapi.google.serp.maps": real("anyapi.google.serp.maps", 1750),
         "quickenrich.people.search": real("quickenrich.people.search", 0),
         "dropleads.people.search": real("dropleads.people.search", 0),
-        "leadsforge.people.search": real("leadsforge.people.search", 0),
+        "leadsforge.people.search": real("leadsforge.people.search", 24500),
         "quickenrich.people.email.find": real("quickenrich.people.email.find", 4834),
         "trykitt.people.email.find": real("trykitt.people.email.find", 5000),
         "tomba.people.email.find": real("tomba.people.email.find", 8900),

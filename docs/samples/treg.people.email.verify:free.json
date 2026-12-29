@@ -1,0 +1,10 @@
+{
+ "output": {
+  "valid": false,
+  "status": "catch_all"
+ },
+ "_treg": {
+  "served_by": "millionphones.people.email.verify",
+  "charged_micro": 0
+ }
+}
