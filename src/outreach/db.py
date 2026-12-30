@@ -196,6 +196,10 @@ def _migrate(conn: sqlite3.Connection) -> None:
     conn.commit()
 
 
+# A contact's current score and why, for queries on `people p`: the newest row wins.
+LATEST_SCORE = "(SELECT score FROM scores s WHERE s.entity_type = 'person' AND s.entity_id = p.id ORDER BY s.id DESC LIMIT 1)"
+LATEST_REASON = LATEST_SCORE.replace("score FROM", "reason FROM")
+
 # Contacts at businesses that every one of their groups filtered out, unless someone already worked on them.
 IN_PLAY = """(p.status != 'new' OR EXISTS (SELECT 1 FROM campaign_companies x WHERE x.company_id = p.company_id AND x.skipped IS NULL)
               OR NOT EXISTS (SELECT 1 FROM campaign_companies x WHERE x.company_id = p.company_id))"""

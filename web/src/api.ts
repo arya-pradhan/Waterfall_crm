@@ -55,7 +55,6 @@ export type Estimate = {
   minutes: number;
   suggested_cap_usd: number;
   basis: string;
-  note: string;
 };
 
 export type Group = {
@@ -68,7 +67,6 @@ export type Group = {
   companies: number;
   contacts: number;
   emails: number;
-  job_status: Job["status"] | null;
   job_id: number | null;
   progress: Progress;
 };
@@ -77,13 +75,9 @@ export type ContactRow = {
   company_id: number;
   company: string;
   domain: string | null;
-  website: string | null;
-  phone: string | null;
   address: string | null;
-  location: string | null;
   /** "Austin, TX", from the address or else the city searched. */
   place: string | null;
-  category: string | null;
   rating: number | null;
   review_count: number | null;
   size: string | null;
@@ -94,12 +88,10 @@ export type ContactRow = {
   title: string | null;
   email: string | null;
   email_status: string | null;
-  linkedin_url: string | null;
   person_phone: string | null;
   phone_type: string | null;
   personal_email: string | null;
   status: Stage | null;
-  follow_up_date: string | null;
   score: number | null;
   score_reason: string | null;
 };
@@ -120,7 +112,6 @@ export type Person = {
   follow_up_date: string | null;
   score: number | null;
   score_reason: string | null;
-  days_until?: number;
   activity?: { kind: string; note: string | null; created_at: string }[];
 };
 

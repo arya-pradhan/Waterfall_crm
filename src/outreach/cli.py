@@ -74,13 +74,12 @@ def find_people(
 @app.command()
 def enrich(
     limit: int = typer.Option(50, help="People to process."),
-    verify: bool = typer.Option(True, help="Verify each found email (~$0.0015)."),
     benchmark: bool = typer.Option(False, help="Ask EVERY provider (head-to-head); costs ~4x."),
     max_spend: float = MaxSpend,
 ):
     """Find work emails through the provider waterfall, then verify them."""
     with paid_run(max_spend) as (conn, client, budget):
-        pipeline.enrich_emails(conn, client, budget, limit=limit, verify=verify, benchmark=benchmark, say=typer.echo)
+        pipeline.enrich_emails(conn, client, budget, limit=limit, benchmark=benchmark, say=typer.echo)
 
 
 @app.command()
@@ -133,22 +132,16 @@ def score():
 
 
 @app.command()
-def draft(
-    person_id: int,
-    template: str = typer.Option(None, help=f"One of: {', '.join(drafting.available())}"),
-):
+def draft(person_id: int):
     """Write an outreach draft (printed + saved). Never sends anything."""
     conn = db.connect()
-    text = drafting.render(conn, person_id, template)
+    text = drafting.render(conn, person_id)
     drafting.save(conn, person_id, text)
     db.log_activity(conn, person_id, "drafted")
     typer.echo(text)
 
 
 # ---------------------------------------------------------------- thin CRM
-
-LATEST_SCORE = "(SELECT score FROM scores s WHERE s.entity_type='person' AND s.entity_id=p.id ORDER BY s.id DESC LIMIT 1)"
-LATEST_REASON = "(SELECT reason FROM scores s WHERE s.entity_type='person' AND s.entity_id=p.id ORDER BY s.id DESC LIMIT 1)"
 
 
 @app.command("list")
@@ -160,7 +153,7 @@ def list_(
     """List contacts, best score first."""
     conn = db.connect()
     sql = f"""SELECT p.id, p.name, p.title, p.email, p.email_status, p.status, p.follow_up_date,
-                     c.name AS company, {LATEST_SCORE} AS score, {LATEST_REASON} AS reason
+                     c.name AS company, {db.LATEST_SCORE} AS score, {db.LATEST_REASON} AS reason
               FROM people p JOIN companies c ON c.id = p.company_id
               {"WHERE p.status = ?" if status else ""}
               ORDER BY score DESC NULLS LAST, p.id LIMIT ?"""
@@ -248,7 +241,7 @@ def export(out: Path = typer.Argument(Path("data/contacts.csv"))):
         SELECT p.id, c.name AS company, c.domain, c.phone AS company_phone, c.address, c.category, c.rating,
                c.review_count, p.name, p.title, p.email, p.email_status, p.source_provider, p.linkedin_url,
                c.size AS employees, p.phone AS personal_phone, p.personal_email, c.location AS searched_city,
-               {LATEST_SCORE} AS score, {LATEST_REASON} AS score_reason, p.status, p.follow_up_date
+               {db.LATEST_SCORE} AS score, {db.LATEST_REASON} AS score_reason, p.status, p.follow_up_date
         FROM people p JOIN companies c ON c.id = p.company_id
         WHERE {db.IN_PLAY} ORDER BY score DESC NULLS LAST""").fetchall()
     out.parent.mkdir(parents=True, exist_ok=True)
@@ -283,9 +276,11 @@ def serve(port: int = typer.Option(8000, help="Port on this computer.")):
 
 @app.command()
 def balance():
-    """Show the treg team balance (wraps `treg balance`)."""
-    exe = shutil.which("treg") or str(Path.home() / ".local/bin/treg")
-    subprocess.run([exe, "balance"], check=False)
+    """Show the treg team balance."""
+    try:
+        typer.echo(f"${TregClient().balance_usd():.4f}")
+    except (BadToken, RuntimeError) as e:
+        typer.secho(str(e), fg="red")
 
 
 if __name__ == "__main__":

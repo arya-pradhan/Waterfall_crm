@@ -58,46 +58,26 @@ def domain_of(url: str | None) -> str | None:
 # hit: list of company dicts
 
 
+_PLACE = ("name", "website", "phone", "address", "category", "rating", "review_count", "place_id", "maps_url")
+
+
+def _place(it: dict, **theirs: str) -> dict:
+    """One Maps listing as a company row. `theirs`: the vendor's key, where it isn't ours."""
+    row = {k: it.get(theirs.get(k, k)) for k in _PLACE}
+    return {**row, "domain": domain_of(row["website"])}
+
+
 def _anyapi_maps_parse(data: Any) -> list[dict] | None:
-    out = (data or {}).get("output") or {}
-    items = (out.get("data") or {}).get("items") or []
-    rows = [
-        {
-            "name": it.get("name"),
-            "website": it.get("website"),
-            "domain": domain_of(it.get("website")),
-            "phone": it.get("phone"),
-            "address": it.get("address"),
-            "category": it.get("category"),
-            "rating": it.get("rating"),
-            "review_count": it.get("reviewCount"),
-            "place_id": it.get("placeId"),
-            "maps_url": it.get("url"),
-        }
-        for it in items
-        if it.get("name") and not it.get("permanentlyClosed")
-    ]
-    return rows or None
+    items = (((data or {}).get("output") or {}).get("data") or {}).get("items") or []
+    return [_place(it, review_count="reviewCount", place_id="placeId", maps_url="url")
+            for it in items if it.get("name") and not it.get("permanentlyClosed")] or None
 
 
 def _litescrape_maps_parse(data: Any) -> list[dict] | None:
-    items = (data or {}).get("local_results") or []
-    rows = [
-        {
-            "name": it.get("title"),
-            "website": it.get("website"),
-            "domain": domain_of(it.get("website")),
-            "phone": it.get("phone"),
-            "address": it.get("address"),
-            "category": it.get("type"),
-            "rating": it.get("rating"),
-            "review_count": it.get("reviews"),
-            "place_id": it.get("place_id"),
-            "maps_url": f"https://www.google.com/maps/place/?q=place_id:{it['place_id']}" if it.get("place_id") else None,
-        }
-        for it in items
-        if it.get("title")
-    ]
+    rows = [_place(it, name="title", category="type", review_count="reviews")
+            for it in (data or {}).get("local_results") or [] if it.get("title")]
+    for r in rows:  # it sends no link
+        r["maps_url"] = f"https://www.google.com/maps/place/?q=place_id:{r['place_id']}" if r["place_id"] else None
     return rows or None
 
 
@@ -216,21 +196,21 @@ PEOPLE = [
 
 # ---------------------------------------------------------------- email_find
 # entity: {"first_name", "last_name", "name", "domain", "linkedin_url"}
-# hit: {"email", "provider_verified": bool|None, "confidence": int|None, "linkedin_url"}
+# hit: {"email", "provider_verified": bool|None, "linkedin_url"}
 
 
-def _email_hit(email: Any, verified: bool | None = None, confidence: Any = None, linkedin: Any = None) -> dict | None:
+def _email_hit(email: Any, verified: bool | None = None, linkedin: Any = None) -> dict | None:
     email = _na(email)
     if not isinstance(email, str) or not EMAIL_RE.match(email):
         return None
-    return {"email": email.lower(), "provider_verified": verified, "confidence": confidence, "linkedin_url": _na(linkedin)}
+    return {"email": email.lower(), "provider_verified": verified, "linkedin_url": _na(linkedin)}
 
 
 def _quickenrich_email_parse(data: Any) -> dict | None:
     d = (data or {}).get("data") or {}
     if not isinstance(d, dict):
         return None
-    return _email_hit(d.get("email"), bool(_na(d.get("email_verification_date"))) or None, None, d.get("employee_linkedin"))
+    return _email_hit(d.get("email"), bool(_na(d.get("email_verification_date"))) or None, d.get("employee_linkedin"))
 
 
 def _trykitt_email_parse(data: Any) -> dict | None:
@@ -238,16 +218,13 @@ def _trykitt_email_parse(data: Any) -> dict | None:
     return _email_hit(d.get("email"), d.get("validity") == "valid" if d.get("validity") else None)
 
 
-def _tomba_email_parse(data: Any) -> dict | None:
-    d = (data or {}).get("data") or {}
-    status = (d.get("verification") or {}).get("status")
-    return _email_hit(d.get("email"), status == "valid" if status else None, d.get("score"), d.get("linkedin"))
-
-
-def _hunter_email_parse(data: Any) -> dict | None:
-    d = (data or {}).get("data") or {}
-    status = (d.get("verification") or {}).get("status")
-    return _email_hit(d.get("email"), status == "valid" if status else None, d.get("score"), d.get("linkedin_url"))
+def _checked_email_parse(linkedin_key: str) -> Callable[[Any], dict | None]:
+    """Tomba and Hunter answer alike, apart from the LinkedIn key."""
+    def parse(data: Any) -> dict | None:
+        d = (data or {}).get("data") or {}
+        status = (d.get("verification") or {}).get("status")
+        return _email_hit(d.get("email"), status == "valid" if status else None, d.get(linkedin_key))
+    return parse
 
 
 def _needs(*keys: str):
@@ -277,14 +254,14 @@ EMAIL = [
         "email_find",
         "tomba.people.email.find",
         _needs("domain", "name")(lambda e: {"method": "GET", "query": {"domain": e["domain"], "full_name": e["name"]}}),
-        _tomba_email_parse,
+        _checked_email_parse("linkedin"),
         8900,
     ),
     Provider(
         "email_find",
         "hunter.people.email.find",
         _needs("domain", "name")(lambda e: {"method": "GET", "query": {"domain": e["domain"], "full_name": e["name"]}}),
-        _hunter_email_parse,
+        _checked_email_parse("linkedin_url"),
         24500,
     ),
 ]
@@ -297,8 +274,7 @@ def _verify_parse(data: Any) -> dict | None:
     out = (data or {}).get("output") or {}
     if "status" not in out:
         return None
-    served = ((data or {}).get("_treg") or {}).get("served_by")
-    return {"valid": bool(out.get("valid")), "status": out["status"], "served_by": served}
+    return {"valid": bool(out.get("valid")), "status": out["status"]}
 
 
 VERIFY = [
@@ -318,23 +294,8 @@ VERIFY = [
 
 
 def _free_maps_parse(data: Any) -> list[dict] | None:
-    rows = [
-        {
-            "name": it.get("name"),
-            "website": it.get("website"),
-            "domain": domain_of(it.get("website")),
-            "phone": it.get("phone"),
-            "address": it.get("address"),
-            "category": it.get("category"),
-            "rating": it.get("rating"),
-            "review_count": it.get("review_count"),
-            "place_id": it.get("place_id"),
-            "maps_url": it.get("url"),
-        }
-        for it in ((data or {}).get("output") or {}).get("places") or []
-        if it.get("name") and "perman" not in (it.get("business_status") or "")
-    ]
-    return rows or None
+    return [_place(it, maps_url="url") for it in ((data or {}).get("output") or {}).get("places") or []
+            if it.get("name") and "perman" not in (it.get("business_status") or "")] or None
 
 
 def _free_people_parse(data: Any) -> list[dict] | None:

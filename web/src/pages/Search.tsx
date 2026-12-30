@@ -87,11 +87,6 @@ export function Search() {
   const filtering = Object.values(filters).some((v) => v != null);
   const ready = query.trim().length >= 2 && !typingCity && !badRange && Number(cap) > 0;
 
-  // Same default the server uses (db.group_name).
-  const defaultName = !query.trim() ? "HVAC contractor in Austin, TX"
-    : cities.length ? `${query.trim()} in ${cities[0].replace(/, USA$/, "")}${cities.length > 1 ? ` (+${cities.length - 1} more)` : ""}`
-    : `${query.trim()} across the US`;
-
   return (
     <>
       <div className="search-grid">
@@ -99,8 +94,8 @@ export function Search() {
           <Input size="lg" label="Business type" description="What you'd type into Google Maps" value={query}
             onChange={(e) => setQuery(e.target.value)} placeholder="HVAC contractor" required />
           <CityPicker cities={cities} onChange={setCities} onTyping={setTypingCity} />
-          <Input size="lg" label="Group name" required={false} description="Results are saved under this name. You can rename it later."
-            value={name} onChange={(e) => setName(e.target.value)} maxLength={80} placeholder={defaultName} />
+          <Input size="lg" label="Group name" required={false} description="Leave empty to name it after the search. You can rename it later."
+            value={name} onChange={(e) => setName(e.target.value)} maxLength={80} placeholder="Austin HVAC, spring" />
           <fieldset className="options-set">
             <legend>Only keep businesses with</legend>
             <p className="sub">The rest are skipped before their emails and phones are looked up, so filters usually save money.</p>

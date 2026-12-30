@@ -76,7 +76,7 @@ export function Home() {
                     <Link className="link strong" to={`/companies/${p.company_id}`}>{p.name}</Link>
                     <span className="sub">{p.company}, {STAGE_TEXT[p.status].toLowerCase()}</span>
                   </span>
-                  <When date={p.follow_up_date!} days={p.days_until} />
+                  <When date={p.follow_up_date!} />
                 </li>
               ))}
             </ul>

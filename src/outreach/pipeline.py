@@ -122,7 +122,7 @@ def find_people(conn: sqlite3.Connection, client: TregClient, budget: Budget, *,
 
 
 def enrich_emails(conn: sqlite3.Connection, client: TregClient, budget: Budget, *, limit: int = 50,
-                  verify: bool = True, benchmark: bool = False, say: Progress = print,
+                  benchmark: bool = False, say: Progress = print,
                   campaign_id: int | None = None) -> None:
     """benchmark=True asks every provider about every person (head-to-head data for the report)."""
     run_id = new_run_id()
@@ -142,7 +142,7 @@ def enrich_emails(conn: sqlite3.Connection, client: TregClient, budget: Budget, 
             fields.update(email=out.hit["email"], source_provider=out.provider.tool_id,
                           linkedin_url=p["linkedin_url"] or out.hit.get("linkedin_url"))
         email = fields.get("email") or p["email"]
-        if verify and email and p["email_status"] is None:
+        if email and p["email_status"] is None:
             v = waterfall.run(conn, client, budget, [providers.FREE_VERIFY, *providers.VERIFY], {"email": email},
                               entity_type="person", entity_id=p["id"], run_id=run_id)
             if v.hit:

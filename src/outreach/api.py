@@ -27,9 +27,6 @@ GroupName = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1
 City = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=120)]
 Status = Literal["new", "contacted", "replied", "meeting", "closed"]
 
-LATEST_SCORE = """(SELECT score FROM scores s WHERE s.entity_type = 'person' AND s.entity_id = p.id ORDER BY s.id DESC LIMIT 1)"""
-LATEST_REASON = """(SELECT reason FROM scores s WHERE s.entity_type = 'person' AND s.entity_id = p.id ORDER BY s.id DESC LIMIT 1)"""
-
 
 @asynccontextmanager
 async def lifespan(_: FastAPI):
@@ -91,11 +88,6 @@ class ResumeIn(BaseModel):
     max_spend: float | None = Field(None, gt=0)
 
 
-@app.get("/api/health")
-def health():
-    return {"treg_configured": bool(os.environ.get("TREG_TOKEN"))}
-
-
 _balance_cache: dict = {"at": 0.0, "value": None}
 LOW_BALANCE_USD = 0.25
 
@@ -145,17 +137,9 @@ def list_jobs(conn: sqlite3.Connection = Conn):
     return [jobs.get(conn, r["id"]) for r in conn.execute("SELECT id FROM jobs ORDER BY id DESC LIMIT 50")]
 
 
-@app.get("/api/jobs/{job_id}")
-def get_job(job_id: int, conn: sqlite3.Connection = Conn):
-    job = jobs.get(conn, job_id)
-    if job is None:
-        raise HTTPException(404, "not found")
-    return job
-
-
 @app.post("/api/jobs/{job_id}/resume")
 def resume_job(job_id: int, body: ResumeIn, conn: sqlite3.Connection = Conn):
-    job = get_job(job_id, conn)
+    job = _one(conn, "SELECT status FROM jobs WHERE id = ?", job_id)
     if job["status"] not in ("paused", "failed"):
         raise HTTPException(409, f"job is {job['status']}, not paused")
     jobs.resume(conn, job_id, body.max_spend)
@@ -174,7 +158,6 @@ def list_groups(conn: sqlite3.Connection = Conn):
                 WHERE cc.campaign_id = k.id AND cc.skipped IS NULL) AS contacts,
                (SELECT COUNT(*) FROM people p JOIN campaign_companies cc ON cc.company_id = p.company_id
                 WHERE cc.campaign_id = k.id AND cc.skipped IS NULL AND p.email IS NOT NULL) AS emails,
-               (SELECT status FROM jobs j WHERE j.campaign_id = k.id ORDER BY j.id DESC LIMIT 1) AS job_status,
                (SELECT id FROM jobs j WHERE j.campaign_id = k.id ORDER BY j.id DESC LIMIT 1) AS job_id
         FROM campaigns k ORDER BY k.id DESC""").fetchall()
     out = []
@@ -203,10 +186,9 @@ def group_contacts(group_id: int, conn: sqlite3.Connection = Conn):
     """One row per contact; companies with nobody found still get a row (person fields null)."""
     _one(conn, "SELECT id FROM campaigns WHERE id = ?", group_id)
     rows = conn.execute(f"""
-        SELECT c.id AS company_id, c.name AS company, c.domain, c.website, c.phone, c.address, c.location, c.category,
-               c.rating, c.review_count, c.size, cc.skipped,
-               p.id AS person_id, p.name, p.title, p.email, p.email_status, p.linkedin_url, p.status,
-               p.phone AS person_phone, p.phone_type, p.personal_email, p.follow_up_date, {LATEST_SCORE} AS score, {LATEST_REASON} AS score_reason
+        SELECT c.id AS company_id, c.name AS company, c.domain, c.address, c.location, c.rating, c.review_count, c.size, cc.skipped,
+               p.id AS person_id, p.name, p.title, p.email, p.email_status, p.status,
+               p.phone AS person_phone, p.phone_type, p.personal_email, {db.LATEST_SCORE} AS score, {db.LATEST_REASON} AS score_reason
         FROM campaign_companies cc JOIN companies c ON c.id = cc.company_id
         LEFT JOIN people p ON p.company_id = c.id
         WHERE cc.campaign_id = ?
@@ -223,7 +205,7 @@ class NoteIn(BaseModel):
 
 def _person_rows(conn: sqlite3.Connection, where: str, *args) -> list[dict]:
     rows = conn.execute(f"""
-        SELECT p.*, c.name AS company, {LATEST_SCORE} AS score, {LATEST_REASON} AS score_reason
+        SELECT p.*, c.name AS company, {db.LATEST_SCORE} AS score, {db.LATEST_REASON} AS score_reason
         FROM people p JOIN companies c ON c.id = p.company_id WHERE {where}
         ORDER BY score DESC NULLS LAST, p.id""", args).fetchall()
     return [dict(r) for r in rows]
@@ -263,10 +245,8 @@ class PersonPatch(BaseModel):
 
 
 @app.get("/api/people")
-def list_people(status: Status | None = None, conn: sqlite3.Connection = Conn):
-    """The CRM board: every contact, filterable by stage."""
-    if status:
-        return _person_rows(conn, f"p.status = ? AND {db.IN_PLAY}", status)
+def list_people(conn: sqlite3.Connection = Conn):
+    """The CRM board: every contact still in play."""
     return _person_rows(conn, db.IN_PLAY)
 
 
@@ -275,9 +255,6 @@ def upcoming(limit: int = 8, conn: sqlite3.Connection = Conn):
     """Home's "Up next": open contacts with the nearest follow-up (or meeting) date, overdue first."""
     rows = _person_rows(conn, "p.follow_up_date IS NOT NULL AND p.status != 'closed'")
     rows.sort(key=lambda r: r["follow_up_date"])
-    today = dt.date.today()
-    for r in rows:
-        r["days_until"] = (dt.date.fromisoformat(r["follow_up_date"]) - today).days
     return rows[:limit]
 
 
