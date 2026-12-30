@@ -24,6 +24,7 @@ def new_run_id() -> str:
 
 
 PAGE = 20  # Maps results per page
+PER_COMPANY = 5  # people to ask for at each business
 CITIES = Path(__file__).resolve().parents[2] / "web" / "public" / "cities.txt"  # "City, ST", biggest first
 
 
@@ -91,10 +92,10 @@ def import_csv(conn: sqlite3.Connection, path: Path, say: Progress = print) -> i
 
 
 def _in_group(campaign_id: int | None, company_col: str) -> tuple[str, tuple]:
-    """SQL filter limiting a step to one group's companies (or every company when campaign_id is None)."""
+    """SQL filter limiting a step to one group's companies that pass its filters (or every company when campaign_id is None)."""
     if campaign_id is None:
         return "", ()
-    return f" AND {company_col} IN (SELECT company_id FROM campaign_companies WHERE campaign_id = ?)", (campaign_id,)
+    return f" AND {company_col} IN (SELECT company_id FROM campaign_companies WHERE campaign_id = ? AND skipped IS NULL)", (campaign_id,)
 
 
 def find_people(conn: sqlite3.Connection, client: TregClient, budget: Budget, *, limit: int = 50,
@@ -108,7 +109,7 @@ def find_people(conn: sqlite3.Connection, client: TregClient, budget: Budget, *,
     zero = [p for p in providers.PEOPLE if not p.est_cost_micro]
     finders = [*zero, providers.FREE_PEOPLE, *(p for p in providers.PEOPLE if p.est_cost_micro)]
     for c in companies:
-        out = waterfall.run(conn, client, budget, finders, {"domain": c["domain"], "per_company": 5},
+        out = waterfall.run(conn, client, budget, finders, {"domain": c["domain"], "per_company": PER_COMPANY},
                             entity_type="company", entity_id=c["id"], run_id=run_id)
         kept = scoring.rank_people(out.hit or [])[:keep]
         for p in kept:
@@ -178,30 +179,56 @@ EXTRAS = {
 }
 
 
-def extras_todo(conn: sqlite3.Connection, key: str, campaign_id: int) -> list[sqlite3.Row]:
+def extras_todo(conn: sqlite3.Connection, key: str, campaign_id: int, where: str = "1 = 1") -> list[sqlite3.Row]:
     x = EXTRAS[key]
     if x.table == "people":
         sql = f"SELECT p.*, c.domain FROM people p JOIN companies c ON c.id = p.company_id WHERE p.{x.done} IS NULL"
     else:
         sql = f"SELECT c.* FROM companies c WHERE c.{x.done} IS NULL AND c.domain IS NOT NULL"
     group_sql, args = _in_group(campaign_id, "c.id")
-    return conn.execute(f"{sql}{group_sql} ORDER BY 1", args).fetchall()
+    return conn.execute(f"{sql}{group_sql} AND {where} ORDER BY 1", args).fetchall()
 
 
 def find_extras(conn: sqlite3.Connection, client: TregClient, budget: Budget, options: list[str], *,
-                campaign_id: int, say: Progress = print) -> None:
+                campaign_id: int, where: str = "1 = 1", say: Progress = print) -> None:
     run_id = new_run_id()
     for key in options:
         x = EXTRAS[key]
-        for row in extras_todo(conn, key, campaign_id):
+        for row in extras_todo(conn, key, campaign_id, where):
             out = waterfall.run(conn, client, budget, x.finders, dict(row), run_id=run_id, entity_id=row["id"],
                                 entity_type="person" if x.table == "people" else "company")
             fields = {x.done: _now(conn)} if out.settled else {}
             if out.hit:
-                fields.update(x.save(out.hit))
+                # keep what we have: a second source's size could move a business across the filter
+                fields.update({k: v for k, v in x.save(out.hit).items() if not row[k]})
             if fields:
                 db.update(conn, x.table, row["id"], **fields)
             say(f"{x.label}: {row['name']} -> {'found' if out.hit else 'nothing found' if out.settled else 'ERROR, will retry'}")
+
+
+def apply_filters(conn: sqlite3.Connection, campaign_id: int, filters: dict) -> int:
+    """Mark the group's businesses that don't match, so later steps leave them alone. Returns how many."""
+    rows = conn.execute("""SELECT c.* FROM companies c JOIN campaign_companies cc ON cc.company_id = c.id
+                           WHERE cc.campaign_id = ?""", (campaign_id,)).fetchall()
+    why = {r["id"]: scoring.filtered_out(dict(r), filters) for r in rows}
+    conn.executemany("UPDATE campaign_companies SET skipped = ? WHERE campaign_id = ? AND company_id = ?",
+                     [(reason, campaign_id, id_) for id_, reason in why.items()])
+    conn.commit()
+    return sum(reason is not None for reason in why.values())
+
+
+def find_sizes(conn: sqlite3.Connection, client: TregClient, budget: Budget, *, campaign_id: int,
+               say: Progress = print) -> None:
+    """Employee counts: from the people answers we already have (free), then a company lookup for the rest."""
+    group_sql, args = _in_group(campaign_id, "id")
+    for c in conn.execute(f"SELECT id, domain FROM companies WHERE size IS NULL AND domain IS NOT NULL{group_sql}", args).fetchall():
+        for p in providers.PEOPLE:
+            request = p.build({"domain": c["domain"], "per_company": PER_COMPANY})
+            size = providers.size_from_people(p.tool_id, db.cache_get(conn, db.cache_key(p.tool_id, request)))
+            if size:
+                db.update(conn, "companies", c["id"], size=size)
+                break
+    find_extras(conn, client, budget, ["company"], campaign_id=campaign_id, where="c.size IS NULL", say=say)
 
 
 def score_people(conn: sqlite3.Connection, campaign_id: int | None = None) -> int:

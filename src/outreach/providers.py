@@ -167,6 +167,25 @@ def _leadocean_people_parse(data: Any) -> list[dict] | None:
     return [r for r in rows if r["name"]] or None
 
 
+def _known(v: Any) -> str | None:
+    return None if _na(v) in (None, 0, "Not Available") else str(v)
+
+
+# People answers also carry the company's employee count: size for free. tool_id -> how to read it.
+PEOPLE_SIZE: dict[str, Callable[[Any], list]] = {
+    "quickenrich.people.search": lambda d: [r.get("employee_count") for r in d.get("data") or []],
+    "dropleads.people.search": lambda d: [r.get("companySize") for r in (d.get("data") or {}).get("leads") or []],
+    "leadocean.people.search": lambda d: [
+        (job.get("company_employees") or {}).get("number_of_employees")
+        for r in d.get("data") or [] for job in ((r.get("contact_data") or {}).get("contact_current_experiences") or [])[:1]],
+}
+
+
+def size_from_people(tool_id: str, data: Any) -> str | None:
+    read = PEOPLE_SIZE.get(tool_id)
+    return next((s for v in (read(data) if read and data else []) if (s := _known(v))), None)
+
+
 def _with_domain(build: Callable[[str, int], Request]) -> Callable[[Entity], Request | None]:
     return lambda e: build(e["domain"], e.get("per_company", 5)) if e.get("domain") else None
 

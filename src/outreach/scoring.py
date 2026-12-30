@@ -50,6 +50,30 @@ def place_of(address: str | None, searched: str | None) -> str | None:
     return f"{m[1].strip()}, {m[2]}" if m else (searched or "").removesuffix(", USA") or None
 
 
+def fewest_employees(size: str | None) -> int | None:
+    """The low end of a provider's range: '20 - 99' -> 20, '11 to 50' -> 11, '< 5' -> 0, '10,001+' -> 10001."""
+    m = re.search(r"(\d[\d,]*)\s*(k\b)?", size or "", re.I)
+    if not m:
+        return None
+    return 0 if "<" in size[: m.start()] else int(m[1].replace(",", "")) * (1000 if m[2] else 1)
+
+
+def filtered_out(company: dict, filters: dict) -> str | None:
+    """Why this business doesn't match the search's filters, or None if it does. An unknown size passes, and
+    so does a range that overlaps the limit ('11 to 50' when asking for under 20)."""
+    rating, reviews = company.get("rating"), company.get("review_count") or 0
+    if (low := filters.get("min_rating")) and (rating is None or rating < low):
+        return f"rated {rating}★" if rating else "no rating"
+    if (low := filters.get("min_reviews")) and reviews < low:
+        return f"only {reviews} reviews"
+    if (high := filters.get("max_reviews")) is not None and reviews > high:
+        return f"{reviews} reviews"
+    fewest = fewest_employees(company.get("size"))
+    if (most := filters.get("max_employees")) and fewest is not None and fewest > most:
+        return f"{company['size']} employees"
+    return None
+
+
 def location_conflict(company: dict, person: dict) -> str | None:
     """Where we found the business vs. where the data provider thinks the company is."""
     ours = state_of(company.get("address")) or state_of(company.get("location"))

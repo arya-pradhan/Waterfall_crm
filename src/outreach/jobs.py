@@ -32,10 +32,10 @@ _worker_lock = threading.Lock()
 
 
 def create(conn: sqlite3.Connection, query: str, locations: list[str], per_location: int, max_spend_usd: float,
-           name: str | None = None, options: Sequence[str] = ()) -> int:
+           name: str | None = None, options: Sequence[str] = (), filters: dict | None = None) -> int:
     cur = conn.execute(
-        "INSERT INTO jobs (query, locations, per_location, max_spend_micro, name, options) VALUES (?, ?, ?, ?, ?, ?)",
-        (query, json.dumps(locations), per_location, int(round(max_spend_usd * 1e6)), name, json.dumps(list(options))),
+        "INSERT INTO jobs (query, locations, per_location, max_spend_micro, name, options, filters) VALUES (?, ?, ?, ?, ?, ?, ?)",
+        (query, json.dumps(locations), per_location, int(round(max_spend_usd * 1e6)), name, json.dumps(list(options)), json.dumps(filters or {})),
     )
     conn.commit()
     return cur.lastrowid
@@ -107,8 +107,14 @@ def run(job_id: int) -> None:
             _set(conn, job_id, stage="maps")
             pipeline.maps_campaign(conn, client, budget, job["query"], json.loads(job["locations"]),
                                    job["per_location"], say=say, campaign_id=campaign_id)
+            filters = json.loads(job["filters"] or "{}")
+            if filters:  # rating and reviews are known already: skip before anything is looked up
+                pipeline.apply_filters(conn, campaign_id, filters)
             _set(conn, job_id, stage="people")
             pipeline.find_people(conn, client, budget, limit=everything, keep=1, say=say, campaign_id=campaign_id)
+            if filters.get("max_employees"):  # before emails, the main cost
+                pipeline.find_sizes(conn, client, budget, say=say, campaign_id=campaign_id)
+                pipeline.apply_filters(conn, campaign_id, filters)
             _set(conn, job_id, stage="emails")
             pipeline.enrich_emails(conn, client, budget, limit=everything, say=say, campaign_id=campaign_id)
             options = json.loads(job["options"] or "[]")
@@ -141,10 +147,10 @@ def _unsettled(conn: sqlite3.Connection, campaign_id: int) -> int:
     """Rows a provider error left open (they'll be retried on resume)."""
     return conn.execute("""
         SELECT (SELECT COUNT(*) FROM companies c JOIN campaign_companies cc ON cc.company_id = c.id
-                WHERE cc.campaign_id = ? AND c.domain IS NOT NULL AND c.people_searched_at IS NULL)
+                WHERE cc.campaign_id = ? AND cc.skipped IS NULL AND c.domain IS NOT NULL AND c.people_searched_at IS NULL)
              + (SELECT COUNT(*) FROM people p JOIN campaign_companies cc ON cc.company_id = p.company_id
                 JOIN companies c ON c.id = p.company_id
-                WHERE cc.campaign_id = ? AND p.enriched_at IS NULL AND c.domain IS NOT NULL)""", (campaign_id, campaign_id)).fetchone()[0]
+                WHERE cc.campaign_id = ? AND cc.skipped IS NULL AND p.enriched_at IS NULL AND c.domain IS NOT NULL)""", (campaign_id, campaign_id)).fetchone()[0]
 
 
 def _set(conn: sqlite3.Connection, job_id: int, **fields: Any) -> None:
@@ -161,6 +167,7 @@ def get(conn: sqlite3.Connection, job_id: int) -> dict | None:
     job = dict(row)
     job["locations"] = json.loads(job["locations"])
     job["options"] = json.loads(job["options"] or "[]")
+    job["filters"] = json.loads(job["filters"] or "{}")
     if job["campaign_id"]:  # the group may have been renamed since the search started
         job["name"] = conn.execute("SELECT name FROM campaigns WHERE id = ?", (job["campaign_id"],)).fetchone()[0]
     job["name"] = db.group_name(job["name"], job["query"], job["locations"])
@@ -171,11 +178,14 @@ def get(conn: sqlite3.Connection, job_id: int) -> dict | None:
 
 
 def progress(conn: sqlite3.Connection, campaign_id: int) -> dict:
-    """Counted from the group's rows, so it's right even after a restart."""
+    """Counted from the group's rows, so it's right even after a restart. Businesses the filters ruled out
+    only count in `companies` and `skipped`."""
     r = conn.execute("""
         SELECT COUNT(*) AS companies,
-               SUM(c.domain IS NOT NULL) AS with_domain,
-               SUM(c.domain IS NOT NULL AND c.people_searched_at IS NOT NULL) AS people_searched
+               SUM(cc.skipped IS NOT NULL) AS skipped,
+               SUM(cc.skipped IS NULL) AS matching,
+               SUM(cc.skipped IS NULL AND c.domain IS NOT NULL) AS with_domain,
+               SUM(cc.skipped IS NULL AND c.domain IS NOT NULL AND c.people_searched_at IS NOT NULL) AS people_searched
         FROM companies c JOIN campaign_companies cc ON cc.company_id = c.id WHERE cc.campaign_id = ?""",
         (campaign_id,)).fetchone()
     p = conn.execute("""
@@ -184,7 +194,8 @@ def progress(conn: sqlite3.Connection, campaign_id: int) -> dict:
                COUNT(DISTINCT p.company_id) AS biz_contact,  -- businesses, not people: the home chart's one unit
                COUNT(DISTINCT CASE WHEN p.email IS NOT NULL THEN p.company_id END) AS biz_email,
                COUNT(DISTINCT CASE WHEN p.email_verified = 1 THEN p.company_id END) AS biz_verified
-        FROM people p JOIN campaign_companies cc ON cc.company_id = p.company_id WHERE cc.campaign_id = ?""",
+        FROM people p JOIN campaign_companies cc ON cc.company_id = p.company_id
+        WHERE cc.campaign_id = ? AND cc.skipped IS NULL""",
         (campaign_id,)).fetchone()
     return {k: (v or 0) for k, v in {**dict(r), **dict(p)}.items()}
 
@@ -228,13 +239,14 @@ PAID_PEOPLE_ANSWERS = 0.31  # how often the paid people vendor finds anyone (tre
 EXTRA_MS = {"phone": 2500, "personal_email": 1500, "company": 1000}
 # How often a free call answers, so the paid one isn't needed. ponytail: from a handful of live calls;
 # average enrichment_attempts instead once there are a few hundred.
-FREE_ANSWERS = {"maps": 1.0, "people": 0.3, "email": 0.4, "verify": 1.0, "company": 0.9}
+FREE_ANSWERS = {"maps": 1.0, "people": 0.3, "email": 0.4, "verify": 1.0, "company": 0.9, "size": 0.9}
 
 
 def estimate(conn: sqlite3.Connection, locations: list[str], per_location: int, options: Sequence[str] = (),
-             free: list[dict] | None = None) -> dict:
+             free: list[dict] | None = None, filters: dict | None = None) -> dict:
     """Cost and time for a new search: averages of past live (non-cache, non-benchmark) paid calls, minus what
-    today's remaining free calls (`free`, from free_usage) should cover. No locations = nationwide."""
+    today's remaining free calls (`free`, from free_usage) should cover. No locations = nationwide.
+    Filters only lower it, by an amount nobody can know yet, so this is the most it should come to."""
     q = lambda sql, *a: conn.execute(sql, a).fetchone()[0]  # noqa: E731
     live = "cache_hit = 0 AND mode = 'waterfall' AND tool_id NOT LIKE '%:free'"
     searched = q("SELECT COUNT(*) FROM companies WHERE people_searched_at IS NOT NULL")
@@ -281,6 +293,9 @@ def estimate(conn: sqlite3.Connection, locations: list[str], per_location: int, 
         line("email", "Find work emails", contacts, h["email_cost"], providers.FREE_EMAIL),
         line("verify", "Check the emails", contacts, h["verify_cost"], providers.FREE_VERIFY),
     ]
+    # The people vendors give the size when they find anyone; the rest get a company lookup.
+    if (filters or {}).get("max_employees") and "company" not in options:
+        lines.append(line("size", "Check unknown sizes", sites * h["people_missed"], EXTRA_COST["company"], providers.FREE_COMPANY))
     for key, x in pipeline.EXTRAS.items():
         lines.append(line(key, x.label, sites if x.table == "companies" else contacts, EXTRA_COST[key],
                           providers.FREE_COMPANY if key == "company" else None))
