@@ -5,6 +5,9 @@ export type Stage = (typeof STAGES)[number];
 
 export type Progress = {
   companies: number;
+  /** Ruled out by the search's filters / the rest. Everything below counts only the rest. */
+  skipped: number;
+  matching: number;
   with_domain: number;
   people_searched: number;
   contacts: number;
@@ -27,6 +30,7 @@ export type Job = {
   status: "queued" | "running" | "paused" | "done" | "failed";
   stage: "maps" | "people" | "emails" | "extras" | "scoring" | "done" | null;
   options: OptionKey[];
+  filters: Filters;
   message: string | null;
   spent_usd: number;
   max_spend_usd: number;
@@ -35,6 +39,7 @@ export type Job = {
   progress: Progress | null;
 };
 
+export type Filters = { max_employees?: number; min_rating?: number; min_reviews?: number; max_reviews?: number };
 export type OptionKey = "phone" | "personal_email" | "company";
 export type SearchOption = { key: OptionKey; label: string; about: string; price: string };
 
@@ -81,6 +86,9 @@ export type ContactRow = {
   category: string | null;
   rating: number | null;
   review_count: number | null;
+  size: string | null;
+  /** Why the group's filters ruled this business out. */
+  skipped: string | null;
   person_id: number | null;
   name: string | null;
   title: string | null;
@@ -139,7 +147,7 @@ export type Company = {
 
 export type Balance = { balance_usd: number | null; error: string | null; low: boolean; free: { label: string; left: number; limit: number }[] };
 
-export type SearchInput = { query: string; locations: string[]; per_location: number; max_spend?: number; name?: string; options?: OptionKey[] };
+export type SearchInput = { query: string; locations: string[]; per_location: number; max_spend?: number; name?: string; options?: OptionKey[]; filters?: Filters };
 
 async function request<T>(method: string, path: string, body?: unknown): Promise<T> {
   const res = await fetch(`/api${path}`, {

@@ -6,13 +6,26 @@ import { Checkbox } from "@cloudflare/kumo/components/checkbox";
 import { Input } from "@cloudflare/kumo/components/input";
 import { LayerCard } from "@cloudflare/kumo/components/layer-card";
 import { Meter } from "@cloudflare/kumo/components/meter";
-import { api, type Estimate, type Job, type OptionKey } from "../api";
+import { Select } from "@cloudflare/kumo/components/select";
+import { api, type Estimate, type Filters, type Job, type OptionKey } from "../api";
 import { CityPicker } from "../components/CityPicker";
 import { JobBadge, ResumeSearch } from "../components/bits";
 import { useApi, usd } from "../hooks";
 
 /** Whole cents, so the breakdown lines up: $0.14, or <$0.01. */
 const cents = (n: number) => (n > 0 && n < 0.01 ? "<$0.01" : usd(n));
+
+const SIZES = { 0: "Any size", 19: "Under 20", 99: "Under 100", 249: "Under 250" };
+const RATINGS = { 0: "Any rating", 3.5: "3.5 and up", 4: "4.0 and up", 4.5: "4.5 and up" };
+
+/** A labelled dropdown of number -> text, where 0 means "any". */
+function Pick({ label, choices, value, onChange }: { label: string; choices: Record<number, string>; value?: number; onChange: (n?: number) => void }) {
+  return (
+    <Select size="lg" label={label} value={value ?? 0} onValueChange={(v) => onChange(Number(v) || undefined)} renderValue={(v) => choices[Number(v)]}>
+      {Object.entries(choices).sort(([a], [b]) => Number(a) - Number(b)).map(([n, text]) => <Select.Option key={n} value={Number(n)}>{text}</Select.Option>)}
+    </Select>
+  );
+}
 
 export function Search() {
   const [query, setQuery] = useState("");
@@ -22,6 +35,9 @@ export function Search() {
   const [perCity, setPerCity] = useState(20);
   const [total, setTotal] = useState(100); // businesses wanted when there are no cities
   const [options, setOptions] = useState<OptionKey[]>([]);
+  const [filters, setFilters] = useState<Filters>({});
+  const setFilter = (key: keyof Filters, n?: number) => setFilters({ ...filters, [key]: n });
+  const badRange = filters.min_reviews != null && filters.max_reviews != null && filters.min_reviews > filters.max_reviews;
   const count = cities.length ? perCity : total;
   const [cap, setCap] = useState("");
   const [capTouched, setCapTouched] = useState(false);
@@ -33,11 +49,11 @@ export function Search() {
 
   // Re-estimate shortly after the inputs settle; prefill the cap until the user edits it.
   useEffect(() => {
-    if (query.trim().length < 2 || typingCity) return setEstimate(null);
+    if (query.trim().length < 2 || typingCity || badRange) return setEstimate(null);
     let stale = false; // an older answer must not replace a newer one
     const t = setTimeout(async () => {
       try {
-        const e = await api.estimate({ query, locations: cities, per_location: count, options });
+        const e = await api.estimate({ query, locations: cities, per_location: count, options, filters });
         if (stale) return;
         setEstimate(e);
         if (!capTouched) setCap(e.suggested_cap_usd.toFixed(2));
@@ -46,18 +62,19 @@ export function Search() {
       }
     }, 400);
     return () => { stale = true; clearTimeout(t); };
-  }, [query, cities, typingCity, count, options, capTouched]);
+  }, [query, cities, typingCity, count, options, filters, badRange, capTouched]);
 
   const start = async (e: FormEvent) => {
     e.preventDefault();
     setError(null);
     setStarting(true);
     try {
-      await api.startSearch({ query: query.trim(), locations: cities, per_location: count, options, name: name.trim() || undefined, max_spend: Number(cap) || undefined });
+      await api.startSearch({ query: query.trim(), locations: cities, per_location: count, options, filters, name: name.trim() || undefined, max_spend: Number(cap) || undefined });
       setQuery("");
       setName("");
       setCities([]);
       setOptions([]);
+      setFilters({});
       setCapTouched(false);
       jobs.refresh();
     } catch (e) {
@@ -67,7 +84,8 @@ export function Search() {
     }
   };
 
-  const ready = query.trim().length >= 2 && !typingCity && Number(cap) > 0;
+  const filtering = Object.values(filters).some((v) => v != null);
+  const ready = query.trim().length >= 2 && !typingCity && !badRange && Number(cap) > 0;
 
   // Same default the server uses (db.group_name).
   const defaultName = !query.trim() ? "HVAC contractor in Austin, TX"
@@ -83,6 +101,20 @@ export function Search() {
           <CityPicker cities={cities} onChange={setCities} onTyping={setTypingCity} />
           <Input size="lg" label="Group name" required={false} description="Results are saved under this name. You can rename it later."
             value={name} onChange={(e) => setName(e.target.value)} maxLength={80} placeholder={defaultName} />
+          <fieldset className="options-set">
+            <legend>Only keep businesses with</legend>
+            <p className="sub">The rest are skipped before their emails and phones are looked up, so filters usually save money.</p>
+            <div className="pair">
+              <Pick label="Employees" choices={SIZES} value={filters.max_employees} onChange={(n) => setFilter("max_employees", n)} />
+              <Pick label="Google rating" choices={RATINGS} value={filters.min_rating} onChange={(n) => setFilter("min_rating", n)} />
+              {([["min_reviews", "Fewest reviews"], ["max_reviews", "Most reviews"]] as const).map(([key, label]) => (
+                <Input key={key} size="lg" type="number" label={label} required={false} min={0} placeholder="Any" value={filters[key] ?? ""}
+                  onChange={(e) => setFilter(key, e.target.value === "" ? undefined : Math.max(0, Math.floor(Number(e.target.value))))} />
+              ))}
+            </div>
+            {badRange && <p className="error">Fewest reviews can't be more than most reviews.</p>}
+            {filters.max_employees && <p className="sub">Size usually comes free with the people search. When it doesn't, it's looked up: 30 free a day, then up to $0.002 each. If it's still unknown, the business is kept.</p>}
+          </fieldset>
           <fieldset className="options-set">
             <legend>Also look up</legend>
             <p className="sub">Every search finds the person in charge and their work email. These add to the cost.</p>
@@ -111,11 +143,11 @@ export function Search() {
         <LayerCard className="card estimate" render={<aside aria-live="polite" />}>
           {estimate ? (
             <>
-              <h2>Estimated cost</h2>
+              <h2>{filtering ? "Estimated cost, at most" : "Estimated cost"}</h2>
               <span className="big">{usd(estimate.cost_usd)}</span>
               <dl>
                 <dt>Time</dt><dd>about {estimate.minutes < 1 ? "1 minute" : `${Math.round(estimate.minutes)} minutes`}</dd>
-                <dt>Businesses</dt><dd>up to {estimate.companies}</dd>
+                <dt>{filtering ? "Businesses checked" : "Businesses"}</dt><dd>up to {estimate.companies}</dd>
                 <dt>Contacts</dt><dd>about {estimate.contacts}</dd>
               </dl>
               <table className="costs">
@@ -129,6 +161,7 @@ export function Search() {
               {estimate.cities.length > 0 && (
                 <p>Looks in the biggest US cities, up to 20 businesses each: {estimate.cities.slice(0, 4).join("; ")}{estimate.cities.length > 4 && ` and ${estimate.cities.length - 4} more`}.</p>
               )}
+              {filtering && <p>Your filters should bring this down. How far depends on how many businesses they skip.</p>}
               <p className="muted">Counts the free calls you have left today{estimate.without_free_usd > estimate.cost_usd && `; without them it would be ${usd(estimate.without_free_usd)}`}. Based on {estimate.basis}. Most lookups that find nothing are free.</p>
             </>
           ) : (
@@ -174,7 +207,7 @@ function JobRow({ job, onChange }: { job: Job; onChange: () => void }) {
     <li>
       <div className="row between">
         <span><span className="strong">{job.name}</span> <JobBadge status={job.status} /></span>
-        <span className="muted">{usd(job.spent_usd)} of {usd(job.max_spend_usd)}</span>
+        <span className="muted">{!!p?.skipped && `${p.skipped} of ${p.companies} skipped by filters, `}{usd(job.spent_usd)} of {usd(job.max_spend_usd)}</span>
       </div>
       <Meter label={job.status === "done" ? "Finished" : job.message ?? "Waiting to start"} value={Math.round(pct)} />
       <div className="row">

@@ -182,7 +182,8 @@ def _migrate(conn: sqlite3.Connection) -> None:
     added = {
         "people": ("phone", "phone_type", "phone_searched_at", "personal_email", "personal_email_searched_at"),
         "companies": ("description", "revenue", "details_searched_at"),
-        "jobs": ("options",),  # JSON list of optional lookups (pipeline.EXTRAS)
+        "jobs": ("options", "filters"),  # JSON: optional lookups (pipeline.EXTRAS), scoring.filtered_out
+        "campaign_companies": ("skipped",),  # why the group's filters ruled this business out; NULL = in
     }
     for table, names in added.items():
         have = {r["name"] for r in conn.execute(f"PRAGMA table_info({table})")}
@@ -193,6 +194,11 @@ def _migrate(conn: sqlite3.Connection) -> None:
     conn.execute("""INSERT OR IGNORE INTO campaign_companies (campaign_id, company_id)
                     SELECT campaign_id, id FROM companies WHERE campaign_id IS NOT NULL""")
     conn.commit()
+
+
+# Contacts at businesses that every one of their groups filtered out, unless someone already worked on them.
+IN_PLAY = """(p.status != 'new' OR EXISTS (SELECT 1 FROM campaign_companies x WHERE x.company_id = p.company_id AND x.skipped IS NULL)
+              OR NOT EXISTS (SELECT 1 FROM campaign_companies x WHERE x.company_id = p.company_id))"""
 
 
 # ---------------------------------------------------------------- cache

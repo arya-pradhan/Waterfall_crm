@@ -25,6 +25,7 @@ export function Outreach() {
   if (!group) {
     return <p className="muted">{groups.data.length ? "That group doesn't exist." : "No groups yet."} <Link className="link" to="/search">Run a search</Link> and its businesses show up here.</p>;
   }
+  const sized = (rows.data ?? []).some((r) => r.size); // sizes were looked at in this group
   const shown = (rows.data ?? []).filter((r) => !withEmail || r.email);
 
   return (
@@ -36,7 +37,7 @@ export function Outreach() {
         </div>
         <Checkbox label="Only contacts with an email" checked={withEmail} onCheckedChange={(c) => setWithEmail(c === true)} />
       </div>
-      <p className="muted">{group.companies} businesses, {group.contacts} contacts, {group.emails} emails. Open a business to draft an email or add notes. Point at a score to see the reasons.</p>
+      <p className="muted">{group.companies} businesses{group.progress.skipped > 0 && ` (${group.progress.skipped} skipped by your filters, listed last)`}, {group.contacts} contacts, {group.emails} emails. Open a business to draft an email or add notes. Point at a score to see the reasons.</p>
       {rows.error && <p className="error">{rows.error}</p>}
       <LayerCard className="table-card">
         <Table>
@@ -54,13 +55,14 @@ export function Outreach() {
               <Table.Row key={`${r.company_id}-${r.person_id ?? "none"}`}>
                 <Table.Cell>
                   <Link className="link strong" to={`/companies/${r.company_id}`}>{r.company}</Link>
+                  {r.skipped && <span className="sub skipped">Skipped: {r.skipped}</span>}
                   {r.place && <span className="sub place" title={r.address ?? undefined}>{r.place}</span>}
                   <span className="sub">
-                    {[r.rating != null && `${r.rating}★ (${r.review_count})`, r.domain ?? "no website"].filter(Boolean).join(", ")}
+                    {[r.rating != null && `${r.rating}★ (${r.review_count})`, r.domain ?? "no website", r.size ? `${r.size} employees` : sized && "size unknown"].filter(Boolean).join(", ")}
                   </span>
                 </Table.Cell>
                 <Table.Cell>
-                  {r.name ?? <span className="muted">No contact found</span>}
+                  {r.name ?? <span className="muted">{r.skipped ? "Not looked up" : "No contact found"}</span>}
                   {r.title && <span className="sub">{r.title}</span>}
                 </Table.Cell>
                 <Table.Cell>

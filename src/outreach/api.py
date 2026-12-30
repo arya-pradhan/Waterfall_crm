@@ -17,7 +17,7 @@ from typing import Annotated, Literal
 from dotenv import load_dotenv
 from fastapi import Depends, FastAPI, HTTPException
 from fastapi.responses import FileResponse
-from pydantic import BaseModel, Field, StringConstraints
+from pydantic import BaseModel, Field, StringConstraints, model_validator
 
 from . import db, drafting, jobs, pipeline, scoring
 
@@ -63,11 +63,26 @@ def _one(conn: sqlite3.Connection, sql: str, *args) -> dict:
 # ---------------------------------------------------------------- setup + searches
 
 
+class Filters(BaseModel):
+    """Businesses that don't match stay in the group, marked skipped, and nothing more is looked up for them."""
+    max_employees: int | None = Field(None, ge=1)
+    min_rating: float | None = Field(None, ge=1, le=5)
+    min_reviews: int | None = Field(None, ge=0)
+    max_reviews: int | None = Field(None, ge=0)
+
+    @model_validator(mode="after")
+    def _range(self):
+        if self.min_reviews is not None and self.max_reviews is not None and self.min_reviews > self.max_reviews:
+            raise ValueError("the fewest reviews can't be more than the most")
+        return self
+
+
 class SearchIn(BaseModel):
     query: str = Field(min_length=2, examples=["HVAC contractor"])
     locations: list[City] = Field([], examples=[["Austin, TX, USA"]], description="Empty = the biggest US cities")
     per_location: int = Field(20, ge=1, le=500, description="Per city, or in total without cities")
     options: list[Literal["phone", "personal_email", "company"]] = Field([], description="Optional lookups (pipeline.EXTRAS)")
+    filters: Filters = Filters()
     name: GroupName | None = Field(None, description="What to call the group; default = query + place")
     max_spend: float | None = Field(None, gt=0, description="USD cap for this search; default = estimate + 20%")
 
@@ -107,18 +122,20 @@ def search_options():
 
 @app.post("/api/estimate")
 def estimate(body: SearchIn, conn: sqlite3.Connection = Conn):
+    filters = body.filters.model_dump(exclude_none=True)
     free = jobs.free_usage() if os.environ.get("TREG_TOKEN") else []
-    return jobs.estimate(conn, body.locations, body.per_location, body.options, free)
+    return jobs.estimate(conn, body.locations, body.per_location, body.options, free, filters)
 
 
 @app.post("/api/searches", status_code=201)
 def start_search(body: SearchIn, conn: sqlite3.Connection = Conn):
     if not os.environ.get("TREG_TOKEN"):
         raise HTTPException(400, "TREG_TOKEN is not set — add it to .env and restart")
-    cap = body.max_spend or jobs.estimate(conn, body.locations, body.per_location, body.options)["suggested_cap_usd"]
+    filters = body.filters.model_dump(exclude_none=True)
+    cap = body.max_spend or jobs.estimate(conn, body.locations, body.per_location, body.options, filters=filters)["suggested_cap_usd"]
     query = body.query.strip()
     name = body.name or (None if body.locations else f"{query} across the US")
-    job_id = jobs.create(conn, query, body.locations, body.per_location, cap, name, list(dict.fromkeys(body.options)))
+    job_id = jobs.create(conn, query, body.locations, body.per_location, cap, name, list(dict.fromkeys(body.options)), filters)
     jobs.submit(job_id)
     return jobs.get(conn, job_id)
 
@@ -154,9 +171,9 @@ def list_groups(conn: sqlite3.Connection = Conn):
         SELECT k.id, k.kind, k.name, k.query, k.locations, k.created_at,
                (SELECT COUNT(*) FROM campaign_companies cc WHERE cc.campaign_id = k.id) AS companies,
                (SELECT COUNT(*) FROM people p JOIN campaign_companies cc ON cc.company_id = p.company_id
-                WHERE cc.campaign_id = k.id) AS contacts,
+                WHERE cc.campaign_id = k.id AND cc.skipped IS NULL) AS contacts,
                (SELECT COUNT(*) FROM people p JOIN campaign_companies cc ON cc.company_id = p.company_id
-                WHERE cc.campaign_id = k.id AND p.email IS NOT NULL) AS emails,
+                WHERE cc.campaign_id = k.id AND cc.skipped IS NULL AND p.email IS NOT NULL) AS emails,
                (SELECT status FROM jobs j WHERE j.campaign_id = k.id ORDER BY j.id DESC LIMIT 1) AS job_status,
                (SELECT id FROM jobs j WHERE j.campaign_id = k.id ORDER BY j.id DESC LIMIT 1) AS job_id
         FROM campaigns k ORDER BY k.id DESC""").fetchall()
@@ -187,13 +204,13 @@ def group_contacts(group_id: int, conn: sqlite3.Connection = Conn):
     _one(conn, "SELECT id FROM campaigns WHERE id = ?", group_id)
     rows = conn.execute(f"""
         SELECT c.id AS company_id, c.name AS company, c.domain, c.website, c.phone, c.address, c.location, c.category,
-               c.rating, c.review_count,
+               c.rating, c.review_count, c.size, cc.skipped,
                p.id AS person_id, p.name, p.title, p.email, p.email_status, p.linkedin_url, p.status,
                p.phone AS person_phone, p.phone_type, p.personal_email, p.follow_up_date, {LATEST_SCORE} AS score, {LATEST_REASON} AS score_reason
         FROM campaign_companies cc JOIN companies c ON c.id = cc.company_id
         LEFT JOIN people p ON p.company_id = c.id
         WHERE cc.campaign_id = ?
-        ORDER BY score DESC NULLS LAST, c.name""", (group_id,)).fetchall()
+        ORDER BY cc.skipped IS NOT NULL, score DESC NULLS LAST, c.name""", (group_id,)).fetchall()
     return [{**dict(r), "place": scoring.place_of(r["address"], r["location"])} for r in rows]
 
 
@@ -248,7 +265,9 @@ class PersonPatch(BaseModel):
 @app.get("/api/people")
 def list_people(status: Status | None = None, conn: sqlite3.Connection = Conn):
     """The CRM board: every contact, filterable by stage."""
-    return _person_rows(conn, "p.status = ?", status) if status else _person_rows(conn, "1 = 1")
+    if status:
+        return _person_rows(conn, f"p.status = ? AND {db.IN_PLAY}", status)
+    return _person_rows(conn, db.IN_PLAY)
 
 
 @app.get("/api/upcoming")
