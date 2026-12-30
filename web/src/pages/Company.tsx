@@ -4,7 +4,7 @@ import { Button } from "@cloudflare/kumo/components/button";
 import { Input, InputArea } from "@cloudflare/kumo/components/input";
 import { LayerCard } from "@cloudflare/kumo/components/layer-card";
 import { api, type Person, type Stage } from "../api";
-import { EmailBadge, Flags, Score, STAGE_TEXT, StageSelect } from "../components/bits";
+import { EmailBadge, Flags, PersonalContact, Score, STAGE_TEXT, StageSelect } from "../components/bits";
 import { useApi } from "../hooks";
 
 export function CompanyPage() {
@@ -110,8 +110,7 @@ function Contact({ person: p, onChange }: { person: Person; onChange: () => void
           <EmailBadge status={p.email_status} />
           {p.linkedin_url && <a href={p.linkedin_url} target="_blank" rel="noreferrer" className="link">LinkedIn</a>}
         </span>
-        {p.phone && <a className="link sub" href={`tel:${p.phone}`}>{p.phone}{p.phone_type && ` (${p.phone_type})`}</a>}
-        {p.personal_email && <span className="sub">{p.personal_email} (personal)</span>}
+        <PersonalContact phone={p.phone} phoneType={p.phone_type} email={p.personal_email} />
         <Flags reason={p.score_reason} />
       </div>
       <div className="row bottom">

@@ -62,9 +62,19 @@ export function StageSelect({ value, onChange, label }: { value: Stage; onChange
   );
 }
 
-export function When({ date, days }: { date: string; days?: number }) {
-  const d = days ?? Math.round((new Date(date).getTime() - new Date(new Date().toDateString()).getTime()) / 86400000);
+export function When({ date }: { date: string }) {
+  const d = Math.round((new Date(`${date}T00:00`).getTime() - new Date(new Date().toDateString()).getTime()) / 86400000);
   return <span className={`when${d < 0 ? " overdue" : d <= 2 ? " soon" : ""}`}>{relativeDays(d)}</span>;
+}
+
+/** Results of the optional phone and personal email lookups. */
+export function PersonalContact({ phone, phoneType, email }: { phone: string | null; phoneType: string | null; email: string | null }) {
+  return (
+    <>
+      {phone && <a className="link sub" href={`tel:${phone}`}>{phone}{phoneType && ` (${phoneType})`}</a>}
+      {email && <span className="sub">{email} (personal)</span>}
+    </>
+  );
 }
 
 /** Flags the scorer raised, pulled out of the score reason so they're visible in tables. */

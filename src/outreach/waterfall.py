@@ -7,7 +7,7 @@ what the report (and the provider-order decision) is built from.
 import json
 import sqlite3
 import time
-from dataclasses import dataclass, field
+from dataclasses import dataclass
 from typing import Any, Callable
 
 from . import db
@@ -26,8 +26,6 @@ FREE_WAIT_S = 15 * 60  # when treg doesn't say how long
 class Outcome:
     hit: Any = None
     provider: Provider | None = None
-    attempt_id: int | None = None
-    attempts: list[int] = field(default_factory=list)
     errored: bool = False  # some provider failed (5xx, network, 4xx) — a miss here isn't final
 
     @property
@@ -89,10 +87,9 @@ def run(
 
         parsed = p.parse(data) if ok else None
         hit = parsed is not None and validate(parsed)
-        attempt_id = db.log_attempt(conn, **log, hit=int(hit), value=_summary(parsed) if hit else None)
-        outcome.attempts.append(attempt_id)
+        db.log_attempt(conn, **log, hit=int(hit), value=_summary(parsed) if hit else None)
         if hit and outcome.hit is None:
-            outcome.hit, outcome.provider, outcome.attempt_id = parsed, p, attempt_id
+            outcome.hit, outcome.provider = parsed, p
             if stop_on_hit:
                 break
     return outcome

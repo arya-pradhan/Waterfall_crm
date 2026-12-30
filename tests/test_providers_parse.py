@@ -77,7 +77,7 @@ def test_people_miss():
 
 def test_verify_parse():
     v = by_id("treg.people.email.verify").parse(sample("treg.people.email.verify"))
-    assert v == {"valid": True, "status": "valid", "served_by": "trykitt.people.email.verify"}
+    assert v == {"valid": True, "status": "valid"}
 
 
 def test_build_skips_missing_inputs():

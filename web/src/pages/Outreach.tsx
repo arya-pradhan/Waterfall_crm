@@ -4,7 +4,7 @@ import { Checkbox } from "@cloudflare/kumo/components/checkbox";
 import { LayerCard } from "@cloudflare/kumo/components/layer-card";
 import { Table } from "@cloudflare/kumo/components/table";
 import { api, type ContactRow, type Stage } from "../api";
-import { EmailBadge, Flags, GroupPicker, RenameGroup, Score, StageSelect } from "../components/bits";
+import { EmailBadge, Flags, GroupPicker, PersonalContact, RenameGroup, Score, StageSelect } from "../components/bits";
 import { useApi } from "../hooks";
 
 export function Outreach() {
@@ -67,8 +67,7 @@ export function Outreach() {
                 </Table.Cell>
                 <Table.Cell>
                   <span className="email">{r.email ?? <span className="muted">—</span>}<EmailBadge status={r.email_status} /></span>
-                  {r.person_phone && <a className="link sub" href={`tel:${r.person_phone}`}>{r.person_phone}{r.phone_type && ` (${r.phone_type})`}</a>}
-                  {r.personal_email && <span className="sub">{r.personal_email} (personal)</span>}
+                  <PersonalContact phone={r.person_phone} phoneType={r.phone_type} email={r.personal_email} />
                   <Flags reason={r.score_reason} />
                 </Table.Cell>
                 <Table.Cell className="num"><Score score={r.score} reason={r.score_reason} /></Table.Cell>

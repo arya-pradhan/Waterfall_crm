@@ -318,5 +318,4 @@ def estimate(conn: sqlite3.Connection, locations: list[str], per_location: int, 
         "suggested_cap_usd": round((full * 1.2 + priciest) / 1e6 + 0.005, 2),
         "basis": "your past runs" if history else "catalog defaults",
         "cities": [] if locations else pipeline.big_cities(pages),
-        "note": "Upper bound on companies: Maps may return fewer for small towns or narrow categories.",
     }
